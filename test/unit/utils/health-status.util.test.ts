@@ -177,6 +177,36 @@ describe('health-status.util', () => {
       expect(evaluateHealthStatus(tracker.getSnapshot()).healthy).toBe(true);
     });
 
+    it('keeps a long multi-match cycle healthy when real progress is recorded and fails if progress stalls', () => {
+      const tracker = new HealthStatusTracker({ filePath: healthFilePath, checkIntervalMs: 90_000 });
+      const t0 = Date.parse('2026-12-12T07:00:00.000Z');
+      tracker.markDiscordReady(true);
+      tracker.markMonitoringActive(true);
+      tracker.recordCycleCompleted(new Date(t0));
+
+      // 200s after previous cycle (past 180s max), match 1 completes at t0 + 160s
+      tracker.recordProgress(new Date(t0 + 160_000));
+      expect(evaluateHealthStatus(tracker.getSnapshot(), t0 + 200_000)).toEqual({
+        healthy: true,
+        reason: 'Service is healthy',
+      });
+
+      // If no further progress occurs for > 180s after lastProgressAt, health check fails as stale
+      expect(evaluateHealthStatus(tracker.getSnapshot(), t0 + 340_001)).toEqual({
+        healthy: false,
+        reason: 'Health status is stale (180001ms old, max 180000ms)',
+      });
+    });
+
+    it('reports unhealthy for invalid lastProgressAt timestamps', () => {
+      expect(
+        evaluateHealthStatus(makeSnapshot({ lastProgressAt: 'not-a-date' }), baseNowMs)
+      ).toEqual({
+        healthy: false,
+        reason: 'Health status timestamp is invalid',
+      });
+    });
+
     it('reports unhealthy when snapshot is null', () => {
       expect(evaluateHealthStatus(null, baseNowMs)).toEqual({
         healthy: false,

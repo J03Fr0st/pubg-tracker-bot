@@ -165,6 +165,7 @@ function createDependencies(
     markMonitoringActive: jest.fn(),
     recordCycleCompleted: jest.fn(),
     recordCycleError: jest.fn(),
+    recordProgress: jest.fn(),
     touch: jest.fn(),
   };
 
@@ -588,5 +589,38 @@ describe('MatchMonitorService', () => {
     releaseCycle();
     await runPromise;
     expect(harness.healthTracker.markMonitoringActive).toHaveBeenLastCalledWith(false);
+  });
+
+  it('records per-match health progress during a multi-match cycle', async () => {
+    let currentTimeMs = Date.parse('2026-12-12T07:00:00.000Z');
+    const harness = createDependencies(['match-1', 'match-2'], {
+      now: () => new Date(currentTimeMs),
+    });
+    harness.matchDeliveryRepository.findEligibleDeliveries.mockResolvedValue([
+      makeDeliveryRecord({ matchId: 'match-1' }),
+      makeDeliveryRecord({ matchId: 'match-2' }),
+    ]);
+    harness.matchProcessing.loadAndAnalyzeMatch.mockImplementation(async (matchId: string) => {
+      currentTimeMs += 70_000;
+      const analyzedMatch = makeAnalyzedMatch(matchId);
+      return {
+        match: { matchId } as InterpretedMatch,
+        summary: analyzedMatch.summary,
+        analyzedMatch,
+      };
+    });
+
+    const service = new MatchMonitorService(harness.dependencies);
+    await service.checkNow();
+
+    // Called once on eligible delivery start + onBatchSent & markCompleted for each of the 2 matches
+    expect(harness.healthTracker.recordProgress).toHaveBeenCalledTimes(5);
+    expect(harness.healthTracker.recordProgress).toHaveBeenNthCalledWith(
+      1,
+      new Date('2026-12-12T07:00:00.000Z')
+    );
+    expect(harness.healthTracker.recordProgress).toHaveBeenLastCalledWith(
+      new Date('2026-12-12T07:02:20.000Z')
+    );
   });
 });

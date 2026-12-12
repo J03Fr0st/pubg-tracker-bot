@@ -275,6 +275,7 @@ export class MatchMonitorService {
 
     if (eligibleDeliveries.length > 0) {
       monitor(`Found ${eligibleDeliveries.length} eligible match deliveries to process`);
+      this.deps.healthTracker?.recordProgress(this.getNow());
     }
 
     for (const delivery of eligibleDeliveries) {
@@ -286,6 +287,7 @@ export class MatchMonitorService {
         const { matchId, sentBatchCount, totalBatches, batchPayload } = delivery;
         if (totalBatches !== null && sentBatchCount === totalBatches) {
           await this.deps.matchDeliveryRepository.markCompleted(matchId, channelId, totalBatches);
+          this.deps.healthTracker?.recordProgress(this.getNow());
           processedCount += 1;
           continue;
         }
@@ -320,6 +322,7 @@ export class MatchMonitorService {
               outcome: 'no_monitored_players',
             });
             await this.deps.matchDeliveryRepository.markCompleted(matchId, channelId, 0);
+            this.deps.healthTracker?.recordProgress(this.getNow());
             continue;
           }
           batches = createEmbedBatches(
@@ -335,10 +338,13 @@ export class MatchMonitorService {
         }
         await this.deps.discordBot.sendEmbedBatches(channelId, batches, {
           startBatchIndex: sentBatchCount,
-          onBatchSent: (count) =>
-            this.deps.matchDeliveryRepository.recordBatchSent(matchId, channelId, count),
+          onBatchSent: async (count) => {
+            await this.deps.matchDeliveryRepository.recordBatchSent(matchId, channelId, count);
+            this.deps.healthTracker?.recordProgress(this.getNow());
+          },
         });
         await this.deps.matchDeliveryRepository.markCompleted(matchId, channelId, batches.length);
+        this.deps.healthTracker?.recordProgress(this.getNow());
         processedCount += 1;
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : String(err);
