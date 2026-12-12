@@ -4,6 +4,7 @@ import type { PrismaClient } from '../generated/prisma/client';
 import type { AppConfig } from './config/config';
 import { createPrismaClient } from './data/prisma.client';
 import { MatchRepository } from './data/repositories/match.repository';
+import { MatchDeliveryRepository } from './data/repositories/match-delivery.repository';
 import { PlayerRepository } from './data/repositories/player.repository';
 import { ProcessedMatchRepository } from './data/repositories/processed-match.repository';
 import { SeasonCacheRepository } from './data/repositories/season-cache.repository';
@@ -24,6 +25,7 @@ import {
 } from './services/core-coaching-detectors.service';
 import { DiscordBotService } from './services/discord-bot.service';
 import { EncounterSegmenterService } from './services/encounter-segmenter.service';
+import { MatchAnalysisService } from './services/match-analysis.service';
 import {
   ArmorDisadvantageDetector,
   CarryContextDetector,
@@ -36,6 +38,7 @@ import {
 import { MatchInterpreter } from './services/match-interpreter.service';
 import { MatchMonitorService } from './services/match-monitor.service';
 import { MatchPresentationService } from './services/match-presentation.service';
+import { MatchProcessingService } from './services/match-processing.service';
 import { OpenRouterCoachingLlmClient } from './services/openrouter-coaching-llm-client.service';
 import { PlayerStateProjectorService } from './services/player-state-projector.service';
 import { PlayerStatsService } from './services/player-stats.service';
@@ -44,11 +47,13 @@ import { TelemetryProcessorService } from './services/telemetry-processor.servic
 import { TelemetryTimelineBuilderService } from './services/telemetry-timeline-builder.service';
 import { TimelineCoachingAnalyzerService } from './services/timeline-coaching-analyzer.service';
 import { TimelineCoachingShadowService } from './services/timeline-coaching-shadow.service';
+import { HealthStatusTracker } from './utils/health-status.util';
 
 export interface Application {
   prisma: PrismaClient;
   discordBot: DiscordBotService;
   matchMonitor: MatchMonitorService;
+  healthTracker: HealthStatusTracker;
 }
 
 export function createApplication(config: AppConfig): Application {
@@ -61,6 +66,7 @@ export function createApplication(config: AppConfig): Application {
   const playerRepository = new PlayerRepository(prisma);
   const processedMatchRepository = new ProcessedMatchRepository(prisma);
   const matchRepository = new MatchRepository(prisma);
+  const matchDeliveryRepository = new MatchDeliveryRepository(prisma);
   const telemetryRepository = new TelemetryRepository(prisma);
   const seasonCacheRepository = new SeasonCacheRepository(prisma);
 
@@ -120,12 +126,23 @@ export function createApplication(config: AppConfig): Application {
     narrate: (insights) => coachingNarrator.narrate(insights),
   });
   const matchInterpreter = new MatchInterpreter();
-  const matchPresentation = new MatchPresentationService({
+  const matchAnalysis = new MatchAnalysisService({
     pubgClient,
     telemetryRepository,
     telemetryProcessor,
     playerStatsService,
     coachingPipeline,
+  });
+  const matchProcessing = new MatchProcessingService({
+    pubgClient,
+    matchRepository,
+    matchInterpreter,
+    matchAnalysis,
+  });
+  const matchPresentation = new MatchPresentationService(pubgClient.assets);
+  const healthTracker = new HealthStatusTracker({
+    filePath: config.monitoring.healthFilePath,
+    checkIntervalMs: config.monitoring.checkIntervalMs,
   });
 
   const client = new Client({
@@ -141,19 +158,25 @@ export function createApplication(config: AppConfig): Application {
     rest,
     token: config.discord.token,
     clientId: config.discord.clientId,
+    authorizedChannelId: config.discord.channelId,
+    authorizedGuildId: config.discord.guildId,
+    adminRoleIds: config.discord.adminRoleIds,
     pubgClient,
     playerRepository,
     processedMatchRepository,
-    matchInterpreter,
+    matchProcessing,
     matchPresentation,
+    healthTracker,
   });
   const matchMonitor = new MatchMonitorService({
     discordBot,
     pubgClient,
     playerRepository,
     processedMatchRepository,
-    matchRepository,
-    matchInterpreter,
+    matchDeliveryRepository,
+    matchProcessing,
+    matchPresentation,
+    healthTracker,
     options: {
       checkIntervalMs: config.monitoring.checkIntervalMs,
       channelId: config.discord.channelId,
@@ -161,5 +184,5 @@ export function createApplication(config: AppConfig): Application {
     },
   });
 
-  return { prisma, discordBot, matchMonitor };
+  return { prisma, discordBot, matchMonitor, healthTracker };
 }

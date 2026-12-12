@@ -88,4 +88,90 @@ describe('MatchInterpreter', () => {
 
     expect(summary?.teamRank).toBeUndefined();
   });
+
+  it('selects monitored players by accountId even when their display name changed', () => {
+    const response = makeMatchResponse();
+    const p1 = response.included.find(
+      (item) => item.type === 'participant' && item.id === 'participant-1'
+    );
+    if (p1?.type === 'participant') {
+      p1.attributes.stats.name = 'RenamedPlayer1';
+    }
+
+    const summary = interpreter.createSummary(interpreter.interpret(response), ['account.1']);
+
+    expect(summary).not.toBeNull();
+    expect(summary?.monitoredAccountIds).toEqual(['account.1']);
+    expect(summary?.players.map((player) => player.name)).toEqual(['RenamedPlayer1', 'TeamMate']);
+    expect(summary?.rosters).toEqual([
+      expect.objectContaining({
+        rosterId: 'roster-1',
+        teamRank: 3,
+        won: false,
+        monitoredAccountIds: ['account.1'],
+        players: [
+          expect.objectContaining({ pubgId: 'account.1', name: 'RenamedPlayer1' }),
+          expect.objectContaining({ pubgId: 'account.2', name: 'TeamMate' }),
+        ],
+      }),
+    ]);
+  });
+
+  it('separates multiple monitored rosters sorted by teamRank and distinguishes monitored vs unmonitored teammates', () => {
+    const response = makeMatchResponse();
+    // Reverse roster order in included so sorting by teamRank ascending is verified
+    response.included = [
+      ...response.included.filter((item) => item.type === 'roster').reverse(),
+      ...response.included.filter((item) => item.type !== 'roster'),
+    ];
+
+    const summary = interpreter.createSummary(interpreter.interpret(response), [
+      'account.3',
+      'account.1',
+    ]);
+
+    expect(summary).not.toBeNull();
+    expect(summary?.teamRank).toBeUndefined();
+    expect(summary?.monitoredAccountIds).toEqual(['account.1', 'account.3']);
+    expect(summary?.rosters).toHaveLength(2);
+    expect(summary?.rosters?.[0]).toMatchObject({
+      rosterId: 'roster-1',
+      teamRank: 3,
+      won: false,
+      monitoredAccountIds: ['account.1'],
+    });
+    expect(summary?.rosters?.[0].players.map((p) => p.pubgId)).toEqual(['account.1', 'account.2']);
+    expect(summary?.rosters?.[1]).toMatchObject({
+      rosterId: 'roster-2',
+      teamRank: 10,
+      won: false,
+      monitoredAccountIds: ['account.3'],
+    });
+    expect(summary?.rosters?.[1].players.map((p) => p.pubgId)).toEqual(['account.3']);
+    expect(summary?.players.map((p) => p.pubgId)).toEqual(['account.1', 'account.2', 'account.3']);
+  });
+
+  it('builds a fallback single-player roster for a monitored participant missing from rosters', () => {
+    const response = makeMatchResponse();
+    const roster = response.included.find(
+      (item) => item.type === 'roster' && item.id === 'roster-1'
+    );
+    if (roster?.type === 'roster') {
+      roster.relationships.participants.data = roster.relationships.participants.data.filter(
+        (participant) => participant.id !== 'participant-1'
+      );
+    }
+
+    const summary = interpreter.createSummary(interpreter.interpret(response), ['account.1']);
+
+    expect(summary?.rosters).toEqual([
+      {
+        rosterId: 'participant-1',
+        teamRank: 3,
+        won: false,
+        players: [expect.objectContaining({ pubgId: 'account.1', name: 'Player1' })],
+        monitoredAccountIds: ['account.1'],
+      },
+    ]);
+  });
 });

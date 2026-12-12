@@ -8,28 +8,36 @@ export class ProcessedMatchRepository {
     return matches.map((m) => m.matchId);
   }
 
+  public async findProcessedMatchIds(candidateIds: string[]): Promise<Set<string>> {
+    if (candidateIds.length === 0) {
+      return new Set<string>();
+    }
+
+    const matches = await this.prisma.processedMatch.findMany({
+      where: { matchId: { in: candidateIds } },
+      select: { matchId: true },
+    });
+    return new Set(matches.map((m) => m.matchId));
+  }
+
+  public async upsertProcessedMatch(matchId: string): Promise<void> {
+    await this.prisma.processedMatch.upsert({
+      where: { matchId },
+      update: {},
+      create: { matchId },
+    });
+  }
+
   public async addProcessedMatch(matchId: string): Promise<void> {
     await this.prisma.processedMatch.create({ data: { matchId } });
   }
 
   public async removeProcessedMatch(matchId: string): Promise<boolean> {
-    try {
-      await this.prisma.processedMatch.delete({ where: { matchId } });
-      return true;
-    } catch (err: any) {
-      if (err?.code === 'P2025') return false;
-      throw err;
-    }
-  }
-
-  public async removeLastProcessedMatch(): Promise<string | null> {
-    const last = await this.prisma.processedMatch.findFirst({
-      orderBy: { processedAt: 'desc' },
-      select: { matchId: true },
-    });
-    if (!last) return null;
-    await this.prisma.processedMatch.delete({ where: { matchId: last.matchId } });
-    return last.matchId;
+    const [deliveries, markers] = await this.prisma.$transaction([
+      this.prisma.matchDelivery.deleteMany({ where: { matchId } }),
+      this.prisma.processedMatch.deleteMany({ where: { matchId } }),
+    ]);
+    return deliveries.count > 0 || markers.count > 0;
   }
 
   public async getLastProcessedMatch(): Promise<{ matchId: string; processedAt: Date } | null> {

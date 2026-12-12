@@ -1,3 +1,5 @@
+import { DEFAULT_HEALTH_FILE_PATH, loadConfig, validateConfig } from '../../../src/config/config';
+
 const validEnv: NodeJS.ProcessEnv = {
   DISCORD_TOKEN: 'discord-token',
   DISCORD_CLIENT_ID: 'client-id',
@@ -7,18 +9,10 @@ const validEnv: NodeJS.ProcessEnv = {
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/pubg',
   CHECK_INTERVAL_MS: '90000',
   MAX_MATCHES_TO_PROCESS: '3',
-  PUBG_MAX_REQUESTS_PER_MINUTE: '10',
+  SHUTDOWN_TIMEOUT_MS: '15000',
   LLM_COACHING_ENABLED: 'false',
   LLM_TIMEOUT_MS: '8000',
 };
-
-const originalEnv = process.env;
-process.env = { ...validEnv };
-const importLog = jest.spyOn(console, 'log').mockImplementation(() => undefined);
-const { loadConfig, validateConfig } =
-  require('../../../src/config/config') as typeof import('../../../src/config/config');
-importLog.mockRestore();
-process.env = originalEnv;
 
 function envWith(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...validEnv, ...overrides };
@@ -35,12 +29,52 @@ describe('configuration', () => {
 
   it('loads and validates one typed configuration value', () => {
     expect(loadConfig(validEnv)).toEqual({
-      discord: { token: 'discord-token', clientId: 'client-id', channelId: 'channel-id' },
-      pubg: { apiKey: 'pubg-key', shard: 'steam', maxRequestsPerMinute: 10 },
+      discord: {
+        token: 'discord-token',
+        clientId: 'client-id',
+        channelId: 'channel-id',
+        adminRoleIds: [],
+      },
+      pubg: { apiKey: 'pubg-key', shard: 'steam' },
       database: { url: 'postgresql://user:pass@localhost:5432/pubg' },
-      monitoring: { checkIntervalMs: 90000, maxMatchesToProcess: 3 },
+      monitoring: {
+        checkIntervalMs: 90000,
+        maxMatchesToProcess: 3,
+        healthFilePath: DEFAULT_HEALTH_FILE_PATH,
+        shutdownTimeoutMs: 15000,
+      },
       llm: { coachingEnabled: false, provider: 'openrouter', timeoutMs: 8000 },
     });
+  });
+
+  it('parses optional DISCORD_GUILD_ID, DISCORD_ADMIN_ROLE_IDS, HEALTH_FILE_PATH, and SHUTDOWN_TIMEOUT_MS', () => {
+    const config = loadConfig(
+      envWith({
+        DISCORD_GUILD_ID: '  guild-123  ',
+        DISCORD_ADMIN_ROLE_IDS: ' role-1, role-2 , ,role-3 ',
+        HEALTH_FILE_PATH: '  /var/run/pubg-health.json  ',
+        SHUTDOWN_TIMEOUT_MS: '25000',
+      })
+    );
+
+    expect(config.discord.guildId).toBe('guild-123');
+    expect(config.discord.adminRoleIds).toEqual(['role-1', 'role-2', 'role-3']);
+    expect(config.monitoring.healthFilePath).toBe('/var/run/pubg-health.json');
+    expect(config.monitoring.shutdownTimeoutMs).toBe(25000);
+  });
+
+  it('omits DISCORD_GUILD_ID when blank and falls back to DEFAULT_HEALTH_FILE_PATH when blank', () => {
+    const config = loadConfig(
+      envWith({
+        DISCORD_GUILD_ID: '   ',
+        DISCORD_ADMIN_ROLE_IDS: ' ,  ',
+        HEALTH_FILE_PATH: '   ',
+      })
+    );
+
+    expect(config.discord.guildId).toBeUndefined();
+    expect(config.discord.adminRoleIds).toEqual([]);
+    expect(config.monitoring.healthFilePath).toBe(DEFAULT_HEALTH_FILE_PATH);
   });
 
   it.each([
@@ -62,8 +96,8 @@ describe('configuration', () => {
   });
 
   it.each([
-    ['PUBG_MAX_REQUESTS_PER_MINUTE', '0', 'PUBG max requests per minute must be greater than 0'],
     ['MAX_MATCHES_TO_PROCESS', '-1', 'Max matches to process must be greater than 0'],
+    ['SHUTDOWN_TIMEOUT_MS', '0', 'Shutdown timeout must be greater than 0'],
     ['LLM_TIMEOUT_MS', '0', 'LLM timeout must be greater than 0'],
   ])('rejects a non-positive %s value', (name, value, message) => {
     expect(() => loadConfig(envWith({ [name]: value }))).toThrow(message);
@@ -72,7 +106,7 @@ describe('configuration', () => {
   it.each([
     ['CHECK_INTERVAL_MS', { monitoring: { checkIntervalMs: 90000 } }, 90000],
     ['MAX_MATCHES_TO_PROCESS', { monitoring: { maxMatchesToProcess: 3 } }, 3],
-    ['PUBG_MAX_REQUESTS_PER_MINUTE', { pubg: { maxRequestsPerMinute: 10 } }, 10],
+    ['SHUTDOWN_TIMEOUT_MS', { monitoring: { shutdownTimeoutMs: 15000 } }, 15000],
     ['LLM_TIMEOUT_MS', { llm: { timeoutMs: 8000 } }, 8000],
   ])('uses the numeric default when %s is invalid', (name, expectedConfig, expectedDefault) => {
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -106,16 +140,25 @@ describe('configuration', () => {
       envWith({
         CHECK_INTERVAL_MS: undefined,
         MAX_MATCHES_TO_PROCESS: undefined,
-        PUBG_MAX_REQUESTS_PER_MINUTE: undefined,
+        SHUTDOWN_TIMEOUT_MS: undefined,
+        HEALTH_FILE_PATH: undefined,
+        DISCORD_GUILD_ID: undefined,
+        DISCORD_ADMIN_ROLE_IDS: undefined,
         PUBG_SHARD: undefined,
         LLM_COACHING_ENABLED: undefined,
         LLM_TIMEOUT_MS: undefined,
       })
     );
 
-    expect(config.monitoring).toEqual({ checkIntervalMs: 90000, maxMatchesToProcess: 3 });
-    expect(config.pubg.shard).toBe('steam');
-    expect(config.pubg.maxRequestsPerMinute).toBe(10);
+    expect(config.monitoring).toEqual({
+      checkIntervalMs: 90000,
+      maxMatchesToProcess: 3,
+      healthFilePath: DEFAULT_HEALTH_FILE_PATH,
+      shutdownTimeoutMs: 15000,
+    });
+    expect(config.discord.guildId).toBeUndefined();
+    expect(config.discord.adminRoleIds).toEqual([]);
+    expect(config.pubg).toEqual({ apiKey: 'pubg-key', shard: 'steam' });
     expect(config.llm).toMatchObject({ coachingEnabled: false, timeoutMs: 8000 });
   });
 

@@ -201,5 +201,129 @@ describe('PlayerStatsService', () => {
       const results = await service.getSeasonStats([], 'squad-fpp');
       expect(results.size).toBe(0);
     });
+
+    it('reuses cached season ID within TTL and refreshes on season rollover after TTL expires', async () => {
+      let currentTime = 1_000_000;
+      const ttlMs = 6 * 60 * 60 * 1000;
+      const timedService = new PlayerStatsService(
+        mockPubgClient as unknown as PubgClient,
+        'steam',
+        mockRepo,
+        { seasonIdTtlMs: ttlMs, now: () => currentTime }
+      );
+
+      mockPubgClient.seasons.getCurrentSeason
+        .mockResolvedValueOnce({
+          data: [{ id: 'division.bro.official.pc-2018-28', attributes: { isCurrentSeason: true } }],
+        })
+        .mockResolvedValueOnce({
+          data: [{ id: 'division.bro.official.pc-2018-29', attributes: { isCurrentSeason: true } }],
+        });
+
+      mockPubgClient.players.getPlayerSeasonStatsBatch
+        .mockResolvedValueOnce({
+          data: [
+            seasonStatsResponse('acc-1', {
+              kills: 40,
+              losses: 20,
+              roundsPlayed: 20,
+              damageDealt: 4000,
+            }),
+          ],
+        })
+        .mockResolvedValueOnce({
+          data: [
+            seasonStatsResponse('acc-2', {
+              kills: 60,
+              losses: 20,
+              roundsPlayed: 20,
+              damageDealt: 6000,
+            }),
+          ],
+        })
+        .mockResolvedValueOnce({
+          data: [
+            seasonStatsResponse('acc-1', {
+              kills: 90,
+              losses: 30,
+              roundsPlayed: 30,
+              damageDealt: 9900,
+            }),
+          ],
+        });
+
+      // First lookup fetches season 28
+      const first = await timedService.getSeasonStats(['acc-1'], 'squad-fpp');
+      expect(first.get('acc-1')).toEqual({ kd: 2, adr: 200 });
+      expect(mockPubgClient.seasons.getCurrentSeason).toHaveBeenCalledTimes(1);
+
+      // Within TTL: reuses season 28 without calling getCurrentSeason again
+      currentTime += ttlMs - 1;
+      const second = await timedService.getSeasonStats(['acc-2'], 'squad-fpp');
+      expect(second.get('acc-2')).toEqual({ kd: 3, adr: 300 });
+      expect(mockPubgClient.seasons.getCurrentSeason).toHaveBeenCalledTimes(1);
+      expect(mockPubgClient.players.getPlayerSeasonStatsBatch).toHaveBeenLastCalledWith({
+        playerIds: ['acc-2'],
+        seasonId: 'division.bro.official.pc-2018-28',
+        gameMode: 'squad-fpp',
+      });
+
+      // Past TTL: refreshes and picks up new season 29
+      currentTime += 1;
+      const third = await timedService.getSeasonStats(['acc-1'], 'squad-fpp');
+      expect(third.get('acc-1')).toEqual({ kd: 3, adr: 330 });
+      expect(mockPubgClient.seasons.getCurrentSeason).toHaveBeenCalledTimes(2);
+      expect(mockRepo.findByAccountIds).toHaveBeenLastCalledWith(
+        ['acc-1'],
+        'steam',
+        'division.bro.official.pc-2018-29',
+        'squad-fpp'
+      );
+      expect(mockPubgClient.players.getPlayerSeasonStatsBatch).toHaveBeenLastCalledWith({
+        playerIds: ['acc-1'],
+        seasonId: 'division.bro.official.pc-2018-29',
+        gameMode: 'squad-fpp',
+      });
+    });
+
+    it('falls back to previous season ID if refresh fails after TTL expires', async () => {
+      let currentTime = 1_000_000;
+      const ttlMs = 1_000;
+      const timedService = new PlayerStatsService(
+        mockPubgClient as unknown as PubgClient,
+        'steam',
+        mockRepo,
+        { seasonIdTtlMs: ttlMs, now: () => currentTime }
+      );
+
+      mockPubgClient.seasons.getCurrentSeason
+        .mockResolvedValueOnce({
+          data: [{ id: 'division.bro.official.pc-2018-28', attributes: { isCurrentSeason: true } }],
+        })
+        .mockRejectedValueOnce(new Error('PUBG seasons endpoint unavailable'));
+
+      mockPubgClient.players.getPlayerSeasonStatsBatch.mockResolvedValue({
+        data: [seasonStatsResponse('acc-1')],
+      });
+
+      await timedService.getSeasonStats(['acc-1'], 'squad-fpp');
+
+      currentTime += ttlMs;
+      const results = await timedService.getSeasonStats(['acc-1'], 'squad-fpp');
+
+      expect(results.get('acc-1')).toEqual({ kd: 2.5, adr: 200 });
+      expect(mockPubgClient.seasons.getCurrentSeason).toHaveBeenCalledTimes(2);
+      expect(mockPubgClient.players.getPlayerSeasonStatsBatch).toHaveBeenLastCalledWith({
+        playerIds: ['acc-1'],
+        seasonId: 'division.bro.official.pc-2018-28',
+        gameMode: 'squad-fpp',
+      });
+    });
+
+    it('rethrows if initial season ID lookup fails with no previous cached season ID', async () => {
+      mockPubgClient.seasons.getCurrentSeason.mockRejectedValueOnce(new Error('seasons down'));
+
+      await expect(service.getSeasonStats(['acc-1'], 'squad-fpp')).rejects.toThrow('seasons down');
+    });
   });
 });

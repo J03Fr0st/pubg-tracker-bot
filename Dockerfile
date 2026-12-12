@@ -42,8 +42,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends dumb-init opens
 
 # Set default environment variables
 ENV NODE_ENV=production \
-    PUBG_API_URL="https://api.pubg.com/shards/" \
-    DEFAULT_SHARD="steam"
+    PUBG_SHARD="steam" \
+    HEALTH_FILE_PATH="/tmp/pubg-tracker-bot-health.json"
 
 # Copy package files
 COPY package*.json ./
@@ -65,9 +65,9 @@ COPY --from=builder /usr/src/app/node_modules/@prisma ./node_modules/@prisma
 # Set user
 USER nodejs
 
-# Health check - verify node process is running
+# Health check - verify bot health status snapshot
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD node -e "process.exit(0)" || exit 1
+    CMD node dist/src/healthcheck.js
 
 # Use dumb-init as entrypoint to handle signals properly
 ENTRYPOINT ["/usr/bin/dumb-init", "--"]

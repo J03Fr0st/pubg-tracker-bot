@@ -10,7 +10,11 @@ env:
   IMAGE_NAME: joevreug/pubg-tracker-bot
 
 jobs:
+  quality:
+    uses: ./.github/workflows/ci.yml
+
   build-and-push:
+    needs: quality
     runs-on: ubuntu-latest
     permissions:
       contents: read

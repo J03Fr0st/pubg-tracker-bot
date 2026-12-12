@@ -1,10 +1,13 @@
 import type { TelemetryEvent } from '@j03fr0st/pubg-ts';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/client';
 import type { KillChain, MatchAnalysis, PlayerAnalysis } from '../../types/analytics-results.types';
-import type { TelemetryCacheReadResult } from '../../types/telemetry-cache.types';
+import {
+  CURRENT_TELEMETRY_ANALYSIS_VERSION,
+  type TelemetryCacheReadResult,
+} from '../../types/telemetry-cache.types';
 
-interface StoredTelemetryAnalysisV1 {
-  version: 1;
+interface StoredTelemetryAnalysis {
+  version: number;
   matchId: string;
   processingTimeMs: number;
   totalEventsProcessed: number;
@@ -109,8 +112,8 @@ export class TelemetryRepository {
         },
       ])
     );
-    const stored: StoredTelemetryAnalysisV1 = {
-      version: 1,
+    const stored: StoredTelemetryAnalysis = {
+      version: CURRENT_TELEMETRY_ANALYSIS_VERSION,
       matchId: matchAnalysis.matchId,
       processingTimeMs: matchAnalysis.processingTimeMs,
       totalEventsProcessed: matchAnalysis.totalEventsProcessed,
@@ -143,39 +146,49 @@ export class TelemetryRepository {
     if (!row.rawEvents.every((event) => isRecord(event) && typeof event._T === 'string')) {
       return { kind: 'corrupt', reason: 'rawEvents entries must contain a string _T' };
     }
+
+    const rawEvents = row.rawEvents as unknown as TelemetryEvent[];
     if (!isRecord(row.playerAnalyses)) {
-      return { kind: 'corrupt', reason: 'playerAnalyses must be an object' };
+      return { kind: 'raw_only', rawEvents, reason: 'playerAnalyses must be an object' };
     }
 
     const stored = row.playerAnalyses;
     const version = typeof stored.version === 'number' ? stored.version : undefined;
-    if (version !== undefined && version !== 1) {
-      return { kind: 'corrupt', reason: `unsupported telemetry cache version ${String(version)}` };
+    if (version !== undefined && version !== 1 && version !== CURRENT_TELEMETRY_ANALYSIS_VERSION) {
+      return {
+        kind: 'raw_only',
+        rawEvents,
+        reason: `unsupported telemetry cache version ${String(version)}`,
+      };
     }
-    const versioned = version === 1;
+    const versioned = version === 1 || version === CURRENT_TELEMETRY_ANALYSIS_VERSION;
     const players = versioned ? stored.players : stored;
     if (!isRecord(players)) {
-      return { kind: 'corrupt', reason: 'players must be an object' };
+      return { kind: 'raw_only', rawEvents, reason: 'players must be an object' };
     }
 
     let hydratedMatchId = matchId;
     let processingTimeMs = 0;
-    let totalEventsProcessed = row.rawEvents.length;
+    let totalEventsProcessed = rawEvents.length;
     if (versioned) {
       if (typeof stored.matchId !== 'string') {
-        return { kind: 'corrupt', reason: 'matchId must be a string' };
+        return { kind: 'raw_only', rawEvents, reason: 'matchId must be a string' };
       }
       if (
         typeof stored.processingTimeMs !== 'number' ||
         !Number.isFinite(stored.processingTimeMs)
       ) {
-        return { kind: 'corrupt', reason: 'processingTimeMs must be a finite number' };
+        return { kind: 'raw_only', rawEvents, reason: 'processingTimeMs must be a finite number' };
       }
       if (
         typeof stored.totalEventsProcessed !== 'number' ||
         !Number.isFinite(stored.totalEventsProcessed)
       ) {
-        return { kind: 'corrupt', reason: 'totalEventsProcessed must be a finite number' };
+        return {
+          kind: 'raw_only',
+          rawEvents,
+          reason: 'totalEventsProcessed must be a finite number',
+        };
       }
       hydratedMatchId = stored.matchId;
       processingTimeMs = stored.processingTimeMs;
@@ -183,15 +196,16 @@ export class TelemetryRepository {
     }
 
     const playerAnalyses = new Map<string, PlayerAnalysis>();
-    for (const [name, rawPlayer] of Object.entries(players)) {
+    for (const [key, rawPlayer] of Object.entries(players)) {
       const player = hydratePlayer(rawPlayer);
-      if (typeof player === 'string') return { kind: 'corrupt', reason: player };
-      playerAnalyses.set(name, player);
+      if (typeof player === 'string') return { kind: 'raw_only', rawEvents, reason: player };
+      playerAnalyses.set(key, player);
     }
 
     return {
       kind: 'hit',
-      rawEvents: row.rawEvents as unknown as TelemetryEvent[],
+      rawEvents,
+      analysisVersion: version ?? 1,
       matchAnalysis: {
         matchId: hydratedMatchId,
         processingTimeMs,

@@ -1,4 +1,5 @@
-import type { PrismaClient } from '../../../generated/prisma/client';
+import { randomUUID } from 'node:crypto';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/client';
 import type { InterpretedMatch } from '../../types/match.types';
 
 export class MatchRepository {
@@ -29,49 +30,58 @@ export class MatchRepository {
         match.participants.map((participant) => [participant.participantId, participant])
       );
 
+      const rosterRows: Prisma.RosterCreateManyInput[] = [];
+      const participantRows: Prisma.ParticipantCreateManyInput[] = [];
+
       for (const roster of match.rosters) {
-        const createdRoster = await tx.roster.create({
-          data: {
-            matchId: match.matchId,
-            rank: roster.rank,
-            won: roster.won,
-          },
+        const rosterId = randomUUID();
+        rosterRows.push({
+          id: rosterId,
+          matchId: match.matchId,
+          rank: roster.rank,
+          won: roster.won,
         });
 
         for (const participantId of roster.participantIds) {
           const participant = participantsById.get(participantId);
           if (!participant) continue;
 
-          await tx.participant.create({
-            data: {
-              matchId: match.matchId,
-              rosterId: createdRoster.id,
-              pubgId: participant.pubgId,
-              name: participant.name,
-              kills: participant.stats.kills,
-              DBNOs: participant.stats.DBNOs,
-              damageDealt: participant.stats.damageDealt,
-              headshotKills: participant.stats.headshotKills,
-              assists: participant.stats.assists,
-              revives: participant.stats.revives,
-              timeSurvived: participant.stats.timeSurvived,
-              walkDistance: participant.stats.walkDistance,
-              longestKill: participant.stats.longestKill,
-              winPlace: participant.stats.winPlace,
-              killPlace: participant.stats.killPlace,
-              killStreaks: participant.stats.killStreaks,
-              boosts: participant.stats.boosts,
-              heals: participant.stats.heals,
-              rideDistance: participant.stats.rideDistance,
-              swimDistance: participant.stats.swimDistance,
-              roadKills: participant.stats.roadKills,
-              teamKills: participant.stats.teamKills,
-              vehicleDestroys: participant.stats.vehicleDestroys,
-              weaponsAcquired: participant.stats.weaponsAcquired,
-              deathType: participant.stats.deathType,
-            },
+          participantRows.push({
+            matchId: match.matchId,
+            rosterId,
+            pubgId: participant.pubgId,
+            name: participant.name,
+            kills: participant.stats.kills,
+            DBNOs: participant.stats.DBNOs,
+            damageDealt: participant.stats.damageDealt,
+            headshotKills: participant.stats.headshotKills,
+            assists: participant.stats.assists,
+            revives: participant.stats.revives,
+            timeSurvived: participant.stats.timeSurvived,
+            walkDistance: participant.stats.walkDistance,
+            longestKill: participant.stats.longestKill,
+            winPlace: participant.stats.winPlace,
+            killPlace: participant.stats.killPlace,
+            killStreaks: participant.stats.killStreaks,
+            boosts: participant.stats.boosts,
+            heals: participant.stats.heals,
+            rideDistance: participant.stats.rideDistance,
+            swimDistance: participant.stats.swimDistance,
+            roadKills: participant.stats.roadKills,
+            teamKills: participant.stats.teamKills,
+            vehicleDestroys: participant.stats.vehicleDestroys,
+            weaponsAcquired: participant.stats.weaponsAcquired,
+            deathType: participant.stats.deathType,
           });
         }
+      }
+
+      if (rosterRows.length > 0) {
+        await tx.roster.createMany({ data: rosterRows });
+      }
+
+      if (participantRows.length > 0) {
+        await tx.participant.createMany({ data: participantRows });
       }
     });
   }

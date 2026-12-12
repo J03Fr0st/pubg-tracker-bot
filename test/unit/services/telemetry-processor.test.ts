@@ -1,6 +1,7 @@
 import type {
   LogPlayerKillV2,
   LogPlayerMakeGroggy,
+  LogPlayerRevive,
   LogPlayerTakeDamage,
   LogWeaponFireCount,
   TelemetryEvent,
@@ -51,8 +52,9 @@ describe('TelemetryProcessorService', () => {
       expect(result.totalEventsProcessed).toBe(2);
       expect(result.processingTimeMs).toBeGreaterThanOrEqual(0);
 
-      const playerAnalysis = result.playerAnalyses.get('TestPlayer1');
+      const playerAnalysis = result.playerAnalyses.get('account.test-player-1');
       expect(playerAnalysis).toBeDefined();
+      expect(playerAnalysis!.playerName).toBe('TestPlayer1');
       expect(playerAnalysis!.accountId).toBe('account.test-player-1');
       expect(playerAnalysis!.killEvents).toHaveLength(1);
       expect(playerAnalysis!.damageEvents).toHaveLength(1);
@@ -550,6 +552,162 @@ describe('TelemetryProcessorService', () => {
       expect(player2Analysis!.killEvents).toHaveLength(1);
       expect(player1Analysis!.avgKillDistance).toBe(150);
       expect(player2Analysis!.avgKillDistance).toBe(120);
+    });
+  });
+
+  describe('account ID matching and keying', () => {
+    it('matches telemetry events by accountId even when display name differs in telemetry', async () => {
+      const accountId = 'account.renamed-123';
+      const enemyAccountId = 'account.enemy-456';
+
+      const killEvent = {
+        _D: '2024-01-01T10:00:00.000Z',
+        _T: 'LogPlayerKillV2',
+        killer: { name: 'OldTelemetryName', accountId },
+        victim: { name: 'EnemyOldName', accountId: enemyAccountId },
+        damageCauserName: 'WeapAK47_C',
+        distance: 10000,
+        damageReason: 'HeadShot',
+      } as LogPlayerKillV2;
+
+      const knockdownEvent = {
+        _D: '2024-01-01T09:59:55.000Z',
+        _T: 'LogPlayerMakeGroggy',
+        attacker: { name: 'OldTelemetryName', accountId },
+        victim: { name: 'EnemyOldName', accountId: enemyAccountId },
+        damageCauserName: 'WeapAK47_C',
+        distance: 10000,
+      } as LogPlayerMakeGroggy;
+
+      const damageDealtEvent = {
+        _D: '2024-01-01T09:59:50.000Z',
+        _T: 'LogPlayerTakeDamage',
+        attacker: { name: 'OldTelemetryName', accountId },
+        victim: { name: 'EnemyOldName', accountId: enemyAccountId },
+        damageCauserName: 'WeapAK47_C',
+        damage: 65,
+      } as LogPlayerTakeDamage;
+
+      const damageTakenEvent = {
+        _D: '2024-01-01T10:00:10.000Z',
+        _T: 'LogPlayerTakeDamage',
+        attacker: { name: 'Enemy2', accountId: 'account.enemy-789' },
+        victim: { name: 'OldTelemetryName', accountId },
+        damageCauserName: 'WeapM416_C',
+        damage: 40,
+      } as LogPlayerTakeDamage;
+
+      const reviveEvent = {
+        _D: '2024-01-01T10:00:20.000Z',
+        _T: 'LogPlayerRevive',
+        reviver: { name: 'OldTelemetryName', accountId },
+        victim: { name: 'Teammate1', accountId: 'account.teammate-1' },
+      } as LogPlayerRevive;
+
+      const fireCountEvent = {
+        _D: '2024-01-01T10:00:02.000Z',
+        _T: 'LogWeaponFireCount',
+        character: { name: 'OldTelemetryName', accountId },
+        weaponId: 'WeapAK47_C',
+        fireCount: 20,
+      } as LogWeaponFireCount;
+
+      const assistDamageEvent = {
+        _D: '2024-01-01T10:01:00.000Z',
+        _T: 'LogPlayerTakeDamage',
+        attacker: { name: 'OldTelemetryName', accountId },
+        victim: { name: 'VictimNameA', accountId: 'account.victim-999' },
+        damageCauserName: 'WeapM416_C',
+        damage: 45,
+      } as LogPlayerTakeDamage;
+
+      const assistKillEvent = {
+        _D: '2024-01-01T10:01:05.000Z',
+        _T: 'LogPlayerKillV2',
+        killer: { name: 'Teammate1', accountId: 'account.teammate-1' },
+        victim: { name: 'VictimNameB', accountId: 'account.victim-999' },
+        damageCauserName: 'WeapM416_C',
+        distance: 5000,
+      } as LogPlayerKillV2;
+
+      const knockedDownEvent = {
+        _D: '2024-01-01T10:02:00.000Z',
+        _T: 'LogPlayerMakeGroggy',
+        attacker: { name: 'Enemy2', accountId: 'account.enemy-789' },
+        victim: { name: 'OldTelemetryName', accountId },
+        damageCauserName: 'WeapM416_C',
+        distance: 5000,
+      } as LogPlayerMakeGroggy;
+
+      const deathEvent = {
+        _D: '2024-01-01T10:02:05.000Z',
+        _T: 'LogPlayerKillV2',
+        killer: { name: 'Enemy2', accountId: 'account.enemy-789' },
+        victim: { name: 'OldTelemetryName', accountId },
+        damageCauserName: 'WeapM416_C',
+        distance: 5000,
+      } as LogPlayerKillV2;
+
+      const result = await telemetryProcessor.processMatchTelemetry(
+        [
+          killEvent,
+          knockdownEvent,
+          damageDealtEvent,
+          damageTakenEvent,
+          reviveEvent,
+          fireCountEvent,
+          assistDamageEvent,
+          assistKillEvent,
+          knockedDownEvent,
+          deathEvent,
+        ],
+        'account-id-match',
+        new Date('2024-01-01T09:50:00.000Z'),
+        [{ name: 'CurrentDisplayName', accountId }]
+      );
+
+      expect(result.playerAnalyses.has(accountId)).toBe(true);
+      expect(result.playerAnalyses.has('CurrentDisplayName')).toBe(false);
+
+      const analysis = result.playerAnalyses.get(accountId)!;
+      expect(analysis.playerName).toBe('CurrentDisplayName');
+      expect(analysis.accountId).toBe(accountId);
+      expect(analysis.killEvents).toHaveLength(1);
+      expect(analysis.knockdownEvents).toHaveLength(1);
+      expect(analysis.damageEvents).toHaveLength(2);
+      expect(analysis.totalDamageDealt).toBe(110);
+      expect(analysis.totalDamageTaken).toBe(40);
+      expect(analysis.reviveEvents).toHaveLength(1);
+      expect(analysis.knockedDownEvents).toHaveLength(1);
+      expect(analysis.deathEvents).toHaveLength(1);
+      expect(analysis.calculatedAssists).toHaveLength(1);
+      expect(analysis.calculatedAssists[0]).toMatchObject({
+        assistingPlayer: 'CurrentDisplayName',
+        damageDealt: 45,
+        assistType: 'damage',
+      });
+      expect(analysis.weaponStats.find((w) => w.weaponName === 'AKM')?.shotsFired).toBe(20);
+    });
+
+    it('does not match another account sharing the same display name when both accountIds are present', async () => {
+      const imposterKill = {
+        _D: '2024-01-01T10:00:00.000Z',
+        _T: 'LogPlayerKillV2',
+        killer: { name: 'SameName', accountId: 'account.other-player' },
+        victim: { name: 'Enemy1', accountId: 'account.enemy-1' },
+        damageCauserName: 'WeapAK47_C',
+        distance: 10000,
+      } as LogPlayerKillV2;
+
+      const result = await telemetryProcessor.processMatchTelemetry(
+        [imposterKill],
+        'strict-account-id-match',
+        new Date(),
+        [{ name: 'SameName', accountId: 'account.real-player' }]
+      );
+
+      const analysis = result.playerAnalyses.get('account.real-player')!;
+      expect(analysis.killEvents).toHaveLength(0);
     });
   });
 });

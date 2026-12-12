@@ -10,7 +10,13 @@ export interface SeasonStatsResult {
   adr: number;
 }
 
+export interface PlayerStatsServiceOptions {
+  seasonIdTtlMs?: number;
+  now?: () => number;
+}
+
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const DEFAULT_SEASON_ID_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const SEASON_STATS_BATCH_SIZE = 10;
 
 interface PubgModeStats {
@@ -29,20 +35,49 @@ interface ModeStatsLookupResult {
 
 export class PlayerStatsService {
   private currentSeasonId: string | null = null;
+  private currentSeasonIdFetchedAt: number | null = null;
+  private readonly seasonIdTtlMs: number;
+  private readonly now: () => number;
 
   public constructor(
     private readonly pubgClient: PubgClient,
     private readonly platform: Shard,
-    private readonly repository: SeasonCacheRepository
-  ) {}
+    private readonly repository: SeasonCacheRepository,
+    options?: PlayerStatsServiceOptions
+  ) {
+    this.seasonIdTtlMs = options?.seasonIdTtlMs ?? DEFAULT_SEASON_ID_TTL_MS;
+    this.now = options?.now ?? (() => Date.now());
+  }
 
   private async ensureSeasonId(): Promise<string> {
-    if (this.currentSeasonId) return this.currentSeasonId;
+    const currentTime = this.now();
+    if (
+      this.currentSeasonId &&
+      this.currentSeasonIdFetchedAt !== null &&
+      currentTime - this.currentSeasonIdFetchedAt < this.seasonIdTtlMs
+    ) {
+      return this.currentSeasonId;
+    }
 
-    const response = await this.pubgClient.seasons.getCurrentSeason();
-    this.currentSeasonId = response.data[0].id;
-    debug(`Current season ID: ${this.currentSeasonId}`);
-    return this.currentSeasonId;
+    try {
+      const response = await this.pubgClient.seasons.getCurrentSeason();
+      const fetchedSeasonId = response.data?.[0]?.id;
+      if (!fetchedSeasonId) {
+        throw new Error('No current season returned from PUBG API');
+      }
+      this.currentSeasonId = fetchedSeasonId;
+      this.currentSeasonIdFetchedAt = currentTime;
+      debug(`Current season ID: ${this.currentSeasonId}`);
+      return this.currentSeasonId;
+    } catch (err) {
+      if (this.currentSeasonId) {
+        warn(
+          `Failed to refresh current season ID; falling back to cached season ${this.currentSeasonId}: ${err}`
+        );
+        return this.currentSeasonId;
+      }
+      throw err;
+    }
   }
 
   public async getSeasonStats(
@@ -53,7 +88,7 @@ export class PlayerStatsService {
     if (accountIds.length === 0) return results;
 
     const seasonId = await this.ensureSeasonId();
-    const now = Date.now();
+    const now = this.now();
 
     debug('Season stats lookup started', {
       platform: this.platform,

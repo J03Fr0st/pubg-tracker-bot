@@ -6,6 +6,7 @@ import type {
   MatchParticipantStats,
   MatchSummary,
   MatchSummaryPlayer,
+  MatchSummaryRoster,
 } from '../types/match.types';
 
 function interpretStats(stats: ParticipantStats): MatchParticipantStats {
@@ -85,33 +86,15 @@ export class MatchInterpreter {
 
   public createSummary(
     match: InterpretedMatch,
-    monitoredPlayerNames: readonly string[]
+    monitoredIdentifiers: readonly string[]
   ): MatchSummary | null {
-    const monitoredNames = new Set(monitoredPlayerNames);
-    const monitored = match.participants.filter((participant) =>
-      monitoredNames.has(participant.name)
+    const monitoredSet = new Set(monitoredIdentifiers);
+    const monitored = match.participants.filter(
+      (participant) => monitoredSet.has(participant.pubgId) || monitoredSet.has(participant.name)
     );
     if (monitored.length === 0) {
       return null;
     }
-
-    const monitoredIds = new Set(monitored.map((participant) => participant.participantId));
-    const selectedRosterIds = new Set(
-      match.rosters
-        .filter((roster) => roster.participantIds.some((id) => monitoredIds.has(id)))
-        .map((roster) => roster.rosterId)
-    );
-    const selectedParticipantIds = new Set(
-      match.rosters
-        .filter((roster) => selectedRosterIds.has(roster.rosterId))
-        .flatMap((roster) => roster.participantIds)
-    );
-    const summaryParticipants = match.participants.filter(
-      (participant) =>
-        selectedParticipantIds.has(participant.participantId) ||
-        monitoredIds.has(participant.participantId)
-    );
-    const placements = new Set(monitored.map((participant) => participant.stats.winPlace));
 
     const toSummaryPlayer = (participant: MatchParticipant): MatchSummaryPlayer => ({
       name: participant.name,
@@ -119,12 +102,85 @@ export class MatchInterpreter {
       stats: participant.stats,
     });
 
+    const monitoredParticipantIds = new Set(
+      monitored.map((participant) => participant.participantId)
+    );
+    const participantsById = new Map(
+      match.participants.map((participant) => [participant.participantId, participant])
+    );
+
+    const summaryRosters: MatchSummaryRoster[] = [];
+    const coveredMonitoredIds = new Set<string>();
+
+    for (const roster of match.rosters) {
+      if (!roster.participantIds.some((id) => monitoredParticipantIds.has(id))) {
+        continue;
+      }
+
+      const rosterParticipants = roster.participantIds
+        .map((id) => participantsById.get(id))
+        .filter((participant): participant is MatchParticipant => participant !== undefined);
+
+      const rosterMonitoredAccountIds: string[] = [];
+      const seenRosterMonitored = new Set<string>();
+      for (const participant of rosterParticipants) {
+        if (monitoredParticipantIds.has(participant.participantId)) {
+          coveredMonitoredIds.add(participant.participantId);
+          if (!seenRosterMonitored.has(participant.pubgId)) {
+            seenRosterMonitored.add(participant.pubgId);
+            rosterMonitoredAccountIds.push(participant.pubgId);
+          }
+        }
+      }
+
+      summaryRosters.push({
+        rosterId: roster.rosterId,
+        teamRank: roster.rank,
+        won: roster.won,
+        players: rosterParticipants.map(toSummaryPlayer),
+        monitoredAccountIds: rosterMonitoredAccountIds,
+      });
+    }
+
+    for (const participant of monitored) {
+      if (coveredMonitoredIds.has(participant.participantId)) {
+        continue;
+      }
+
+      summaryRosters.push({
+        rosterId: participant.participantId,
+        teamRank: participant.stats.winPlace,
+        won: participant.stats.winPlace === 1,
+        players: [toSummaryPlayer(participant)],
+        monitoredAccountIds: [participant.pubgId],
+      });
+    }
+
+    summaryRosters.sort((a, b) => a.teamRank - b.teamRank);
+
+    const seenPlayerIds = new Set<string>();
+    const players: MatchSummaryPlayer[] = [];
+    for (const roster of summaryRosters) {
+      for (const player of roster.players) {
+        const key = player.pubgId || player.name;
+        if (!seenPlayerIds.has(key)) {
+          seenPlayerIds.add(key);
+          players.push(player);
+        }
+      }
+    }
+
+    const monitoredAccountIds = [...new Set(monitored.map((participant) => participant.pubgId))];
+    const placements = new Set(monitored.map((participant) => participant.stats.winPlace));
+
     return {
       matchId: match.matchId,
       mapName: match.mapName,
       gameMode: match.gameMode,
       playedAt: match.playedAt,
-      players: summaryParticipants.map(toSummaryPlayer),
+      players,
+      rosters: summaryRosters,
+      monitoredAccountIds,
       lobbyPlayers: match.participants.map(toSummaryPlayer),
       ...(placements.size === 1 ? { teamRank: monitored[0].stats.winPlace } : {}),
       ...(match.telemetryUrl === undefined ? {} : { telemetryUrl: match.telemetryUrl }),

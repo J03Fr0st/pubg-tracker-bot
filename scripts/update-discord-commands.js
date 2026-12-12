@@ -1,43 +1,28 @@
 const { REST, Routes, SlashCommandBuilder } = require('discord.js');
-require('dotenv').config();
+const commandDefinitions = require('../src/config/discord-commands.json');
 
-// Define the commands (same as in DiscordBotService)
-const commands = [
-  new SlashCommandBuilder()
-    .setName('add')
-    .setDescription('Add a PUBG player to monitor')
-    .addStringOption((option) =>
-      option
-        .setName('playername')
-        .setDescription('The PUBG player name to monitor')
-        .setRequired(true)
-    ),
-  new SlashCommandBuilder()
-    .setName('remove')
-    .setDescription('Remove a PUBG player from monitoring')
-    .addStringOption((option) =>
-      option
-        .setName('playername')
-        .setDescription('The PUBG player name to stop monitoring')
-        .setRequired(true)
-    ),
-  new SlashCommandBuilder().setName('list').setDescription('List all monitored PUBG players'),
-  new SlashCommandBuilder()
-    .setName('removelastmatch')
-    .setDescription('Remove the last processed match from tracking'),
-  new SlashCommandBuilder()
-    .setName('removematch')
-    .setDescription('Remove a specific processed match by matchId')
-    .addStringOption((option) =>
-      option
-        .setName('matchid')
-        .setDescription('The matchId of the match to remove')
-        .setRequired(true)
-    ),
-].map((command) => command.toJSON());
+function buildCommandPayload() {
+  return commandDefinitions.map((definition) => {
+    const builder = new SlashCommandBuilder()
+      .setName(definition.name)
+      .setDescription(definition.description);
+
+    for (const optionDef of definition.options) {
+      builder.addStringOption((option) =>
+        option
+          .setName(optionDef.name)
+          .setDescription(optionDef.description)
+          .setRequired(optionDef.required)
+      );
+    }
+
+    return builder.toJSON();
+  });
+}
 
 async function updateCommands() {
   const rest = new REST().setToken(process.env.DISCORD_TOKEN);
+  const commands = buildCommandPayload();
 
   try {
     console.log('🔄 Started refreshing application (/) commands...');
@@ -48,9 +33,9 @@ async function updateCommands() {
     });
 
     console.log(`✅ Successfully reloaded ${data.length} global application (/) commands:`);
-    data.forEach((cmd) => {
+    for (const cmd of data) {
       console.log(`   - /${cmd.name}: ${cmd.description}`);
-    });
+    }
 
     // Also register guild-specific commands if DISCORD_GUILD_ID is provided
     if (process.env.DISCORD_GUILD_ID) {
@@ -82,15 +67,23 @@ async function updateCommands() {
   }
 }
 
-// Check for required environment variables
-if (!process.env.DISCORD_TOKEN) {
-  console.error('❌ DISCORD_TOKEN environment variable is required');
-  process.exit(1);
-}
+module.exports = {
+  buildCommandPayload,
+  updateCommands,
+};
 
-if (!process.env.DISCORD_CLIENT_ID) {
-  console.error('❌ DISCORD_CLIENT_ID environment variable is required');
-  process.exit(1);
-}
+if (require.main === module) {
+  require('dotenv').config();
 
-updateCommands();
+  if (!process.env.DISCORD_TOKEN) {
+    console.error('❌ DISCORD_TOKEN environment variable is required');
+    process.exit(1);
+  }
+
+  if (!process.env.DISCORD_CLIENT_ID) {
+    console.error('❌ DISCORD_CLIENT_ID environment variable is required');
+    process.exit(1);
+  }
+
+  updateCommands();
+}

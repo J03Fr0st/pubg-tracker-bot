@@ -10,15 +10,18 @@ import {
   PermissionFlagsBits,
   type REST,
   Routes,
-  SlashCommandBuilder,
   type TextBasedChannel,
 } from 'discord.js';
+import { getDiscordSlashCommandPayload } from '../config/discord-commands';
 import type { PlayerRepository } from '../data/repositories/player.repository';
 import type { ProcessedMatchRepository } from '../data/repositories/processed-match.repository';
-import type { MatchSummary } from '../types/match.types';
+import type { AnalyzedMatch } from '../types/match.types';
+import { createEmbedBatches } from '../utils/embed-batching.util';
+import type { HealthStatusTracker } from '../utils/health-status.util';
 import { debug, error, success, warn } from '../utils/logger';
-import type { MatchInterpreter } from './match-interpreter.service';
+import { authorizeDiscordCommand } from './discord-command-authorization';
 import type { MatchPresentationService } from './match-presentation.service';
+import type { MatchProcessingService } from './match-processing.service';
 
 type SendableTextChannel = TextBasedChannel & {
   send(options: { embeds: EmbedBuilder[] }): Promise<unknown>;
@@ -37,65 +40,25 @@ const DISCORD_MISSING_PERMISSIONS = 50013;
 const DISCORD_UNKNOWN_INTERACTION = 10062;
 const DISCORD_STARTUP_ATTEMPTS = 3;
 const DISCORD_RETRY_DELAY_MS = 1000;
-const MAX_EMBEDS_PER_MESSAGE = 10;
-const MAX_EMBED_TEXT_PER_MESSAGE = 6000;
 
 export interface DiscordBotDependencies {
   client: Client;
   rest: REST;
   token: string;
   clientId: string;
+  authorizedChannelId: string;
+  authorizedGuildId?: string;
+  adminRoleIds?: string[];
   pubgClient: PubgClient;
   playerRepository: PlayerRepository;
   processedMatchRepository: ProcessedMatchRepository;
-  matchInterpreter: MatchInterpreter;
+  matchProcessing: MatchProcessingService;
   matchPresentation: MatchPresentationService;
+  healthTracker?: HealthStatusTracker;
 }
 
 export class DiscordBotService {
   private readonly deps: DiscordBotDependencies;
-  private readonly commands = [
-    new SlashCommandBuilder()
-      .setName('add')
-      .setDescription('Add a PUBG player to monitor')
-      .addStringOption((option) =>
-        option
-          .setName('playername')
-          .setDescription('The PUBG player name to monitor')
-          .setRequired(true)
-      ),
-    new SlashCommandBuilder()
-      .setName('remove')
-      .setDescription('Remove a PUBG player from monitoring')
-      .addStringOption((option) =>
-        option
-          .setName('playername')
-          .setDescription('The PUBG player name to stop monitoring')
-          .setRequired(true)
-      ),
-    new SlashCommandBuilder().setName('list').setDescription('List all monitored PUBG players'),
-    new SlashCommandBuilder()
-      .setName('removelastmatch')
-      .setDescription('Remove the last processed match from tracking'),
-    new SlashCommandBuilder()
-      .setName('removematch')
-      .setDescription('Remove a specific processed match by matchId')
-      .addStringOption((option) =>
-        option
-          .setName('matchid')
-          .setDescription('The matchId of the match to remove')
-          .setRequired(true)
-      ),
-    new SlashCommandBuilder()
-      .setName('processmatch')
-      .setDescription('Process and display a specific match by matchId')
-      .addStringOption((option) =>
-        option
-          .setName('matchid')
-          .setDescription('The matchId of the match to process')
-          .setRequired(true)
-      ),
-  ];
 
   public constructor(deps: DiscordBotDependencies) {
     this.deps = deps;
@@ -105,14 +68,23 @@ export class DiscordBotService {
   public async initialize(): Promise<void> {
     await this.registerCommandsWithRetry();
     await this.loginWithRetry();
+    this.deps.healthTracker?.markDiscordReady(true);
+  }
+
+  public async destroy(): Promise<void> {
+    this.deps.healthTracker?.markDiscordReady(false);
+    if (typeof this.deps.client.destroy === 'function') {
+      await this.deps.client.destroy();
+    }
   }
 
   private async registerCommandsWithRetry(): Promise<void> {
     debug('Started refreshing application (/) commands.');
+    const commandPayload = getDiscordSlashCommandPayload();
     for (let attempt = 1; attempt <= DISCORD_STARTUP_ATTEMPTS; attempt += 1) {
       try {
         await this.deps.rest.put(Routes.applicationCommands(this.deps.clientId), {
-          body: this.commands,
+          body: commandPayload,
         });
         success('Successfully reloaded application (/) commands.');
         return;
@@ -157,21 +129,48 @@ export class DiscordBotService {
     );
   }
 
-  public async sendMatchSummary(channelId: string, summary: MatchSummary): Promise<void> {
-    const channel = await this.fetchTextChannel(channelId);
-    const embeds = await this.deps.matchPresentation.createEmbeds(summary);
-    if (embeds.length === 0) {
-      error('No embeds were created for match summary');
-      return;
+  public async sendEmbedBatches(
+    channelId: string,
+    batches: EmbedBuilder[][],
+    options?: {
+      startBatchIndex?: number;
+      onBatchSent?: (sentBatchCount: number) => Promise<void>;
     }
+  ): Promise<void> {
+    const channel = await this.fetchTextChannel(channelId);
+    const startIndex = Math.max(0, options?.startBatchIndex ?? 0);
 
-    for (const batch of this.createEmbedBatches(embeds)) {
+    for (let index = startIndex; index < batches.length; index += 1) {
       try {
-        await channel.send({ embeds: batch });
+        await channel.send({ embeds: batches[index] });
       } catch (err) {
         this.throwDiscordChannelAccessError(channelId, err, channel);
       }
+
+      // Residual distributed-systems risk: if Discord accepts a batch request but its
+      // acknowledgement is lost before onBatchSent persists, that single batch may be
+      // resent once because Discord and PostgreSQL cannot share a transaction.
+      await options?.onBatchSent?.(index + 1);
     }
+  }
+
+  public async sendAnalyzedMatch(
+    channelId: string,
+    analyzedMatch: AnalyzedMatch,
+    options?: {
+      startBatchIndex?: number;
+      onBatchSent?: (sentBatchCount: number) => Promise<void>;
+    }
+  ): Promise<number> {
+    const embeds = this.deps.matchPresentation.createEmbeds(analyzedMatch);
+    if (embeds.length === 0) {
+      error('No embeds were created for match summary');
+      return 0;
+    }
+
+    const batches = createEmbedBatches(embeds);
+    await this.sendEmbedBatches(channelId, batches, options);
+    return batches.length;
   }
 
   public async validateChannelAccess(channelId: string): Promise<void> {
@@ -353,8 +352,55 @@ export class DiscordBotService {
   }
 
   private setupEventHandlers(): void {
+    this.deps.client.on(Events.ShardDisconnect, () => {
+      warn('Discord gateway shard disconnected');
+      this.deps.healthTracker?.markDiscordReady(false);
+    });
+    this.deps.client.on(Events.Invalidated, () => {
+      warn('Discord gateway session invalidated');
+      this.deps.healthTracker?.markDiscordReady(false);
+    });
+    this.deps.client.on(Events.ShardResume, () => {
+      this.deps.healthTracker?.markDiscordReady(true);
+    });
+    this.deps.client.on(Events.ShardReady, () => {
+      this.deps.healthTracker?.markDiscordReady(true);
+    });
+
     this.deps.client.on(Events.InteractionCreate, async (interaction) => {
       if (!interaction.isChatInputCommand()) return;
+
+      const decision = authorizeDiscordCommand(interaction, {
+        authorizedChannelId: this.deps.authorizedChannelId,
+        authorizedGuildId: this.deps.authorizedGuildId,
+        adminRoleIds: this.deps.adminRoleIds,
+      });
+
+      if (!decision.allowed) {
+        warn('Unauthorized Discord command rejected', {
+          commandName: interaction.commandName,
+          userId: interaction.user?.id,
+          channelId: interaction.channelId,
+          guildId: interaction.guildId,
+          reason: decision.reason,
+        });
+
+        const unauthorizedEmbed = new EmbedBuilder()
+          .setColor(0xff0000)
+          .setTitle('⛔ Unauthorized')
+          .setDescription(decision.reason)
+          .setTimestamp()
+          .setFooter({ text: 'PUBG Tracker Bot' });
+
+        try {
+          await interaction.reply({ embeds: [unauthorizedEmbed], flags: MessageFlags.Ephemeral });
+        } catch (responseErr) {
+          warn(
+            `Unable to deliver unauthorized Discord command response: ${this.formatDiscordError(responseErr)}`
+          );
+        }
+        return;
+      }
 
       try {
         switch (interaction.commandName) {
@@ -503,7 +549,6 @@ export class DiscordBotService {
     debug(`User ${userName} requested to remove last match`);
 
     try {
-      // Get details about the last match before removing it
       const lastMatch = await this.deps.processedMatchRepository.getLastProcessedMatch();
 
       if (!lastMatch) {
@@ -523,10 +568,8 @@ export class DiscordBotService {
         `Found last match to remove: ${lastMatch.matchId} processed at ${lastMatch.processedAt}`
       );
 
-      // Remove the last processed match
-      const removedMatchId = await this.deps.processedMatchRepository.removeLastProcessedMatch();
-
-      if (removedMatchId) {
+      const removedMatchId = lastMatch.matchId;
+      if (await this.deps.processedMatchRepository.removeProcessedMatch(removedMatchId)) {
         success(`Successfully removed last match ${removedMatchId} by user ${userName}`);
         const successEmbed = new EmbedBuilder()
           .setColor(0x00ff00)
@@ -574,8 +617,10 @@ export class DiscordBotService {
     const userName = interaction.user.username;
     const matchId = interaction.options.getString('matchid', true);
     debug(`User ${userName} requested to remove match ${matchId}`);
+
     try {
       const deleted = await this.deps.processedMatchRepository.removeProcessedMatch(matchId);
+
       if (deleted) {
         const successEmbed = new EmbedBuilder()
           .setColor(0x00ff00)
@@ -615,28 +660,31 @@ export class DiscordBotService {
     const matchId = interaction.options.getString('matchid', true);
     debug(`User ${userName} requested to process match ${matchId}`);
 
+    let firstBatchSent = false;
+
     try {
-      const response = await this.deps.pubgClient.matches.getMatch(matchId);
-      debug(`Successfully fetched match details for ${matchId}`);
-      const interpreted = this.deps.matchInterpreter.interpret(response);
       const monitoredPlayers = await this.deps.playerRepository.getAllPlayers();
-      const summary = this.deps.matchInterpreter.createSummary(
-        interpreted,
-        monitoredPlayers.map((player) => player.name)
+      const result = await this.deps.matchProcessing.loadAndAnalyzeMatch(
+        matchId,
+        monitoredPlayers.map((player) => player.pubgId)
       );
-      if (!summary) {
+
+      if (!result.analyzedMatch) {
         await interaction.editReply({ embeds: [this.createNoMonitoredPlayersEmbed(matchId)] });
         return;
       }
 
-      debug(`Built match summary with ${summary.players.length} roster players for ${matchId}`);
-      const embeds = await this.deps.matchPresentation.createEmbeds(summary);
+      debug(
+        `Built match summary with ${result.analyzedMatch.summary.players.length} roster players for ${matchId}`
+      );
+      const embeds = this.deps.matchPresentation.createEmbeds(result.analyzedMatch);
 
-      if (embeds && embeds.length > 0) {
-        const batches = this.createEmbedBatches(embeds);
+      if (embeds.length > 0) {
+        const batches = createEmbedBatches(embeds);
         for (const [index, batch] of batches.entries()) {
           if (index === 0) {
             await interaction.editReply({ embeds: batch });
+            firstBatchSent = true;
           } else {
             await interaction.followUp({ embeds: batch });
           }
@@ -647,54 +695,25 @@ export class DiscordBotService {
         throw new Error('Failed to create match summary embeds');
       }
     } catch (err) {
-      const errorObj = err as Error;
-      error(`Error processing match ${matchId} for user ${userName}: ${errorObj.message}`);
+      const rawMessage = err instanceof Error && err.message ? err.message : String(err || '');
+      const safeDetails = rawMessage.trim().slice(0, 1000) || 'Unknown error';
+      error(`Error processing match ${matchId} for user ${userName}: ${safeDetails}`);
       const errorEmbed = new EmbedBuilder()
         .setColor(0xff0000)
         .setTitle('❌ Error Processing Match')
         .setDescription('Failed to process the specified match.')
         .addFields(
           { name: 'Match ID', value: matchId, inline: true },
-          { name: 'Error Details', value: errorObj.message.slice(0, 1000), inline: false }
+          { name: 'Error Details', value: safeDetails, inline: false }
         )
         .setTimestamp()
         .setFooter({ text: 'PUBG Tracker Bot' });
-      await interaction.editReply({ embeds: [errorEmbed] });
-    }
-  }
-
-  private createEmbedBatches(embeds: EmbedBuilder[]): EmbedBuilder[][] {
-    const batches: EmbedBuilder[][] = [];
-    let batch: EmbedBuilder[] = [];
-    let batchTextLength = 0;
-
-    for (const embed of embeds) {
-      const embedTextLength = embed.length;
-      if (embedTextLength > MAX_EMBED_TEXT_PER_MESSAGE) {
-        throw new Error(
-          `Embed text length ${embedTextLength} exceeds Discord's ${MAX_EMBED_TEXT_PER_MESSAGE}-character message limit`
-        );
+      if (firstBatchSent) {
+        await interaction.followUp({ embeds: [errorEmbed], flags: MessageFlags.Ephemeral });
+      } else {
+        await interaction.editReply({ embeds: [errorEmbed] });
       }
-
-      if (
-        batch.length > 0 &&
-        (batch.length === MAX_EMBEDS_PER_MESSAGE ||
-          batchTextLength + embedTextLength > MAX_EMBED_TEXT_PER_MESSAGE)
-      ) {
-        batches.push(batch);
-        batch = [];
-        batchTextLength = 0;
-      }
-
-      batch.push(embed);
-      batchTextLength += embedTextLength;
     }
-
-    if (batch.length > 0) {
-      batches.push(batch);
-    }
-
-    return batches;
   }
 
   private createNoMonitoredPlayersEmbed(matchId: string): EmbedBuilder {

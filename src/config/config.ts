@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import type { Shard } from '@j03fr0st/pubg-ts';
 import { success, warn } from '../utils/logger';
 
@@ -30,6 +32,8 @@ const SHARDS = new Set<Shard>([
   'console',
 ]);
 
+export const DEFAULT_HEALTH_FILE_PATH = path.join(os.tmpdir(), 'pubg-tracker-bot-health.json');
+
 /**
  * Application configuration
  */
@@ -39,13 +43,14 @@ export interface AppConfig {
     token: string;
     clientId: string;
     channelId: string;
+    guildId?: string;
+    adminRoleIds: string[];
   };
 
-  // PUBG API configuration
+  // PUBG API configuration (rate limiting is managed internally by @j03fr0st/pubg-ts)
   pubg: {
     apiKey: string;
     shard: Shard;
-    maxRequestsPerMinute: number;
   };
 
   // Database configuration
@@ -57,6 +62,8 @@ export interface AppConfig {
   monitoring: {
     checkIntervalMs: number;
     maxMatchesToProcess: number;
+    healthFilePath: string;
+    shutdownTimeoutMs: number;
   };
 
   // LLM coaching configuration
@@ -71,10 +78,6 @@ export interface AppConfig {
 
 /**
  * Validates that a required environment variable exists
- * @param name The name of the environment variable
- * @param defaultValue Optional default value if not set
- * @returns The value of the environment variable
- * @throws Error if the environment variable is not set and no default is provided
  */
 function requireEnv(env: NodeJS.ProcessEnv, name: string, defaultValue?: string): string {
   const value = env[name] || defaultValue;
@@ -86,9 +89,6 @@ function requireEnv(env: NodeJS.ProcessEnv, name: string, defaultValue?: string)
 
 /**
  * Gets a numeric environment variable
- * @param name The name of the environment variable
- * @param defaultValue Default value if not set or invalid
- * @returns The numeric value
  */
 function getNumericEnv(env: NodeJS.ProcessEnv, name: string, defaultValue: number): number {
   const value = env[name];
@@ -114,6 +114,18 @@ function getBooleanEnv(env: NodeJS.ProcessEnv, name: string, defaultValue: boole
   return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());
 }
 
+function getStringListEnv(env: NodeJS.ProcessEnv, name: string): string[] {
+  const value = env[name];
+  if (!value) {
+    return [];
+  }
+
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 /**
  * Loads and validates application configuration from an explicit environment value.
  */
@@ -123,16 +135,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`PUBG_SHARD is invalid: ${shardValue}`);
   }
 
+  const guildId = env.DISCORD_GUILD_ID?.trim() || undefined;
+
   return validateConfig({
     discord: {
       token: requireEnv(env, 'DISCORD_TOKEN'),
       clientId: requireEnv(env, 'DISCORD_CLIENT_ID'),
       channelId: requireEnv(env, 'DISCORD_CHANNEL_ID'),
+      ...(guildId ? { guildId } : {}),
+      adminRoleIds: getStringListEnv(env, 'DISCORD_ADMIN_ROLE_IDS'),
     },
     pubg: {
       apiKey: requireEnv(env, 'PUBG_API_KEY'),
       shard: shardValue as Shard,
-      maxRequestsPerMinute: getNumericEnv(env, 'PUBG_MAX_REQUESTS_PER_MINUTE', 10),
     },
     database: {
       url: requireEnv(env, 'DATABASE_URL'),
@@ -140,6 +155,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     monitoring: {
       checkIntervalMs: getNumericEnv(env, 'CHECK_INTERVAL_MS', 90000),
       maxMatchesToProcess: getNumericEnv(env, 'MAX_MATCHES_TO_PROCESS', 3),
+      healthFilePath: env.HEALTH_FILE_PATH?.trim() || DEFAULT_HEALTH_FILE_PATH,
+      shutdownTimeoutMs: getNumericEnv(env, 'SHUTDOWN_TIMEOUT_MS', 15000),
     },
     llm: {
       coachingEnabled: getBooleanEnv(env, 'LLM_COACHING_ENABLED', false),
@@ -174,10 +191,6 @@ export function validateConfig(configValue: AppConfig): AppConfig {
     throw new Error('PUBG API key is required');
   }
 
-  if (configValue.pubg.maxRequestsPerMinute <= 0) {
-    throw new Error('PUBG max requests per minute must be greater than 0');
-  }
-
   // Validate database configuration
   if (!configValue.database.url) {
     throw new Error('DATABASE_URL is required');
@@ -190,6 +203,10 @@ export function validateConfig(configValue: AppConfig): AppConfig {
 
   if (configValue.monitoring.maxMatchesToProcess <= 0) {
     throw new Error('Max matches to process must be greater than 0');
+  }
+
+  if (configValue.monitoring.shutdownTimeoutMs <= 0) {
+    throw new Error('Shutdown timeout must be greater than 0');
   }
 
   if (configValue.llm.coachingEnabled && !configValue.llm.openRouterApiKey) {

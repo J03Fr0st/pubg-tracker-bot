@@ -17,8 +17,21 @@ import type {
   TrackedPlayerIdentity,
   WeaponStats,
 } from '../types/analytics-results.types';
+import { debug } from '../utils/logger';
 
 export class TelemetryProcessorService {
+  private isPlayerMatch(
+    character: { accountId?: string; name?: string } | undefined | null,
+    identity: TrackedPlayerIdentity
+  ): boolean {
+    if (!character) return false;
+
+    if (identity.accountId && character.accountId) {
+      return character.accountId === identity.accountId;
+    }
+
+    return this.isPlayerNameMatch(character.name, identity.name);
+  }
   /**
    * Performs robust player name matching to handle potential inconsistencies in telemetry data.
    *
@@ -116,7 +129,8 @@ export class TelemetryProcessorService {
         matchStartTime
       );
 
-      playerAnalyses.set(identity.name, analysis);
+      const analysisKey = identity.accountId || identity.name;
+      playerAnalyses.set(analysisKey, analysis);
     }
 
     return {
@@ -159,49 +173,38 @@ export class TelemetryProcessorService {
     const { name: playerName, accountId } = identity;
     // Debug: Log all unique killer names in telemetry
     const allKillerNames = [...new Set(allKills.map((k) => k.killer?.name).filter(Boolean))];
-    console.log('[DEBUG] Tracked player:', playerName);
-    console.log('[DEBUG] All killer names in telemetry:', allKillerNames);
+    debug('Tracked player telemetry analysis', {
+      playerName,
+      accountId,
+      allKillerNames,
+    });
 
-    // Filter events for this player (using existing types directly)
-    const playerKills = allKills.filter((k) => this.isPlayerNameMatch(k.killer?.name, playerName));
-    const playerKnockdowns = allKnockdowns.filter((k) =>
-      this.isPlayerNameMatch(k.attacker?.name, playerName)
-    );
-    const playerDamageDealt = allDamage.filter((d) =>
-      this.isPlayerNameMatch(d.attacker?.name, playerName)
-    );
-    const playerDamageTaken = allDamage.filter((d) =>
-      this.isPlayerNameMatch(d.victim?.name, playerName)
-    );
-    // Removed unused attacks filtering
-    const playerRevives = allRevives.filter((r) =>
-      this.isPlayerNameMatch(r.reviver?.name, playerName)
-    );
-    const playerFireCounts = allFireCounts.filter((f) =>
-      this.isPlayerNameMatch(f.character?.name, playerName)
-    );
+    // Filter events for this player (using account ID when available, with name fallback)
+    const playerKills = allKills.filter((k) => this.isPlayerMatch(k.killer, identity));
+    const playerKnockdowns = allKnockdowns.filter((k) => this.isPlayerMatch(k.attacker, identity));
+    const playerDamageDealt = allDamage.filter((d) => this.isPlayerMatch(d.attacker, identity));
+    const playerDamageTaken = allDamage.filter((d) => this.isPlayerMatch(d.victim, identity));
+    const playerRevives = allRevives.filter((r) => this.isPlayerMatch(r.reviver, identity));
+    const playerFireCounts = allFireCounts.filter((f) => this.isPlayerMatch(f.character, identity));
 
     // Debug: Log filtered results
-    console.log('[DEBUG] Found kills for player:', playerName, playerKills.length);
-    console.log('[DEBUG] Found knockdowns for player:', playerName, playerKnockdowns.length);
-    console.log('[DEBUG] Found damage events for player:', playerName, playerDamageDealt.length);
+    debug('Filtered telemetry events for player', {
+      playerName,
+      accountId,
+      kills: playerKills.length,
+      knockdowns: playerKnockdowns.length,
+      damageEvents: playerDamageDealt.length,
+      firstFewKills: playerKills.slice(0, 3).map((k) => ({
+        victim: k.victim?.name,
+        killer: k.killer?.name,
+        timestamp: k._D,
+        weapon: this.getKillDamageCauserName(k),
+      })),
+    });
 
-    if (playerKills.length > 0) {
-      console.log(
-        '[DEBUG] First few kills:',
-        playerKills.slice(0, 3).map((k) => ({
-          victim: k.victim?.name,
-          killer: k.killer?.name,
-          timestamp: k._D,
-          weapon: this.getKillDamageCauserName(k),
-        }))
-      );
-    }
     // Events where player is the victim
-    const playerDeaths = allKills.filter((k) => this.isPlayerNameMatch(k.victim?.name, playerName));
-    const playerKnockedDown = allKnockdowns.filter((k) =>
-      this.isPlayerNameMatch(k.victim?.name, playerName)
-    );
+    const playerDeaths = allKills.filter((k) => this.isPlayerMatch(k.victim, identity));
+    const playerKnockedDown = allKnockdowns.filter((k) => this.isPlayerMatch(k.victim, identity));
 
     // Calculate weapon statistics
     const weaponStats = this.calculateWeaponStats(
@@ -215,7 +218,7 @@ export class TelemetryProcessorService {
     const killChains = this.analyzeKillChains(playerKills);
 
     // Calculate assists
-    const calculatedAssists = this.calculateAssists(playerName, allKills, allDamage, allKnockdowns);
+    const calculatedAssists = this.calculateAssists(identity, allKills, allDamage, allKnockdowns);
 
     // Calculate summary stats
     const totalDamageDealt = playerDamageDealt.reduce((sum, d) => sum + d.damage, 0);
@@ -226,7 +229,7 @@ export class TelemetryProcessorService {
     // Calculate average kill distance, filtering out invalid distances
     const validKillDistances = playerKills
       .map((k) => k.distance)
-      .filter((distance) => distance != null && !isNaN(distance) && distance > 0);
+      .filter((distance) => distance != null && !Number.isNaN(distance) && distance > 0);
 
     const avgKillDistance =
       validKillDistances.length > 0
@@ -477,7 +480,7 @@ export class TelemetryProcessorService {
    * @returns Array of AssistInfo objects representing valid assist contributions
    */
   private calculateAssists(
-    playerName: string,
+    identity: TrackedPlayerIdentity,
     allKills: LogPlayerKillV2[],
     allDamage: LogPlayerTakeDamage[],
     allKnockdowns: LogPlayerMakeGroggy[]
@@ -487,17 +490,23 @@ export class TelemetryProcessorService {
     const MIN_DAMAGE_THRESHOLD = 20;
 
     for (const kill of allKills) {
-      if (kill.killer?.name === playerName) continue; // Skip player's own kills
+      if (this.isPlayerMatch(kill.killer, identity)) continue; // Skip player's own kills
 
       const killTime = new Date(kill._D!).getTime();
-      const victim = kill.victim?.name;
-      if (!victim) continue;
+      const victimName = kill.victim?.name;
+      const victimAccountId = kill.victim?.accountId;
+      if (!victimName && !victimAccountId) continue;
+
+      const victimIdentity: TrackedPlayerIdentity = {
+        name: victimName ?? '',
+        accountId: victimAccountId ?? '',
+      };
 
       // Find damage dealt by this player to the victim before the kill
       const playerDamageToVictim = allDamage.filter(
         (d) =>
-          d.attacker?.name === playerName &&
-          d.victim?.name === victim &&
+          this.isPlayerMatch(d.attacker, identity) &&
+          this.isPlayerMatch(d.victim, victimIdentity) &&
           new Date(d._D!).getTime() < killTime &&
           killTime - new Date(d._D!).getTime() <= ASSIST_TIME_WINDOW
       );
@@ -505,8 +514,8 @@ export class TelemetryProcessorService {
       // Find knockdowns by this player on the victim
       const playerKnockdownsOfVictim = allKnockdowns.filter(
         (k) =>
-          k.attacker?.name === playerName &&
-          k.victim?.name === victim &&
+          this.isPlayerMatch(k.attacker, identity) &&
+          this.isPlayerMatch(k.victim, victimIdentity) &&
           new Date(k._D!).getTime() < killTime &&
           killTime - new Date(k._D!).getTime() <= ASSIST_TIME_WINDOW
       );
@@ -517,7 +526,10 @@ export class TelemetryProcessorService {
       if (totalDamage >= MIN_DAMAGE_THRESHOLD || hasKnockdown) {
         // Calculate total damage to victim from all players for percentage
         const allDamageToVictim = allDamage
-          .filter((d) => d.victim?.name === victim && new Date(d._D!).getTime() < killTime)
+          .filter(
+            (d) =>
+              this.isPlayerMatch(d.victim, victimIdentity) && new Date(d._D!).getTime() < killTime
+          )
           .reduce((sum, d) => sum + d.damage, 0);
 
         const assistType =
@@ -535,8 +547,8 @@ export class TelemetryProcessorService {
               : 'Unknown';
 
         assists.push({
-          assistingPlayer: playerName,
-          killedPlayer: victim,
+          assistingPlayer: identity.name,
+          killedPlayer: victimName ?? victimAccountId ?? 'Unknown',
           damageDealt: totalDamage,
           damagePercentage: allDamageToVictim > 0 ? (totalDamage / allDamageToVictim) * 100 : 0,
           assistType,
