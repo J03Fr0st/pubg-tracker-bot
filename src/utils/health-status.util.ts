@@ -9,6 +9,7 @@ export interface HealthStatusSnapshot {
   monitoringActive: boolean;
   checkIntervalMs: number;
   lastCycleCompletedAt?: string;
+  lastProgressAt?: string;
   lastError?: string;
 }
 
@@ -89,8 +90,21 @@ export class HealthStatusTracker {
   public recordCycleCompleted(now: Date = new Date()): void {
     const timestamp = now.toISOString();
     this.snapshot.lastCycleCompletedAt = timestamp;
+    this.snapshot.lastProgressAt = timestamp;
     this.snapshot.updatedAt = timestamp;
     delete this.snapshot.lastError;
+
+    if (this.snapshot.discordReady && this.snapshot.monitoringActive) {
+      this.snapshot.status = 'healthy';
+    }
+
+    this.persist();
+  }
+
+  public recordProgress(now: Date = new Date()): void {
+    const timestamp = now.toISOString();
+    this.snapshot.lastProgressAt = timestamp;
+    this.snapshot.updatedAt = timestamp;
 
     if (this.snapshot.discordReady && this.snapshot.monitoringActive) {
       this.snapshot.status = 'healthy';
@@ -127,7 +141,7 @@ export class HealthStatusTracker {
     if (
       this.snapshot.discordReady &&
       this.snapshot.monitoringActive &&
-      this.snapshot.lastCycleCompletedAt
+      (this.snapshot.lastCycleCompletedAt || this.snapshot.lastProgressAt)
     ) {
       this.snapshot.status = 'healthy';
       return;
@@ -184,17 +198,32 @@ export function evaluateHealthStatus(
     return { healthy: false, reason: 'Match monitoring is not active' };
   }
 
-  const updatedAtMs = Date.parse(snapshot.lastCycleCompletedAt ?? '');
-  if (Number.isNaN(updatedAtMs)) {
+  const activityTimestamps: number[] = [];
+  if (snapshot.lastCycleCompletedAt !== undefined) {
+    const cycleMs = Date.parse(snapshot.lastCycleCompletedAt);
+    if (Number.isNaN(cycleMs)) {
+      return { healthy: false, reason: 'Health status timestamp is invalid' };
+    }
+    activityTimestamps.push(cycleMs);
+  }
+  if (snapshot.lastProgressAt !== undefined) {
+    const progressMs = Date.parse(snapshot.lastProgressAt);
+    if (Number.isNaN(progressMs)) {
+      return { healthy: false, reason: 'Health status timestamp is invalid' };
+    }
+    activityTimestamps.push(progressMs);
+  }
+  if (activityTimestamps.length === 0) {
     return { healthy: false, reason: 'Health status timestamp is invalid' };
   }
 
+  const lastActivityMs = Math.max(...activityTimestamps);
   const intervalMs =
     typeof snapshot.checkIntervalMs === 'number' && Number.isFinite(snapshot.checkIntervalMs)
       ? snapshot.checkIntervalMs
       : 0;
   const maxAgeMs = Math.max(intervalMs * 2, MIN_STALE_THRESHOLD_MS);
-  const ageMs = nowMs - updatedAtMs;
+  const ageMs = nowMs - lastActivityMs;
 
   if (ageMs > maxAgeMs) {
     return {
