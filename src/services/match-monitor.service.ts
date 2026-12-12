@@ -1,16 +1,28 @@
 import type { Player, PubgClient } from '@j03fr0st/pubg-ts';
-import type { MatchRepository } from '../data/repositories/match.repository';
+import { type APIEmbed, EmbedBuilder } from 'discord.js';
+import type { MatchDeliveryRepository } from '../data/repositories/match-delivery.repository';
 import type { PlayerRepository } from '../data/repositories/player.repository';
 import type { ProcessedMatchRepository } from '../data/repositories/processed-match.repository';
-import type { MatchMonitorMatchGroup, MatchMonitorPlayer } from '../types/match-monitor.types';
+import type { PendingDeliveryStats } from '../types/match-delivery.types';
+import { createEmbedBatches } from '../utils/embed-batching.util';
+import type { HealthStatusTracker } from '../utils/health-status.util';
 import { debug, error, info, monitor, success, warn } from '../utils/logger';
 import type { DiscordBotService } from './discord-bot.service';
-import type { MatchInterpreter } from './match-interpreter.service';
+import type { MatchPresentationService } from './match-presentation.service';
+import type { MatchProcessingService } from './match-processing.service';
+
+const DEFAULT_MAX_DELIVERY_ATTEMPTS = 5;
+const DEFAULT_BASE_RETRY_DELAY_MS = 60_000;
+const DEFAULT_MAX_RETRY_DELAY_MS = 1_800_000;
 
 export interface MatchMonitorOptions {
   checkIntervalMs: number;
   channelId: string;
   maxMatchesToProcess: number;
+  maxDeliveryAttempts?: number;
+  baseRetryDelayMs?: number;
+  maxRetryDelayMs?: number;
+  now?: () => Date;
 }
 
 export interface MatchMonitorDependencies {
@@ -18,8 +30,10 @@ export interface MatchMonitorDependencies {
   pubgClient: PubgClient;
   playerRepository: PlayerRepository;
   processedMatchRepository: ProcessedMatchRepository;
-  matchRepository: MatchRepository;
-  matchInterpreter: MatchInterpreter;
+  matchDeliveryRepository: MatchDeliveryRepository;
+  matchProcessing: MatchProcessingService;
+  matchPresentation: MatchPresentationService;
+  healthTracker?: HealthStatusTracker;
   options: MatchMonitorOptions;
 }
 
@@ -27,6 +41,8 @@ export class MatchMonitorService {
   private readonly deps: MatchMonitorDependencies;
   private isRunning = false;
   private shouldStop = false;
+  private activeDelayCancel: (() => void) | null = null;
+  private monitoringPromise: Promise<void> | null = null;
 
   public constructor(dependencies: MatchMonitorDependencies) {
     this.deps = dependencies;
@@ -43,6 +59,10 @@ export class MatchMonitorService {
     monitor(
       `Match monitor configured with: checkInterval=${this.deps.options.checkIntervalMs}ms, maxMatches=${this.deps.options.maxMatchesToProcess}`
     );
+  }
+
+  private getNow(): Date {
+    return this.deps.options.now ? this.deps.options.now() : new Date();
   }
 
   public async startMonitoring(): Promise<void> {
@@ -69,36 +89,46 @@ export class MatchMonitorService {
     monitor('Match monitoring started');
     this.isRunning = true;
     this.shouldStop = false;
+    this.deps.healthTracker?.markMonitoringActive(true);
 
-    try {
-      while (!this.shouldStop) {
-        const startTime = Date.now();
+    const runLoop = async (): Promise<void> => {
+      try {
+        while (!this.shouldStop) {
+          const startTime = Date.now();
 
-        try {
-          await this.checkNow();
-        } catch (err) {
-          error('Error during match check:', err as Error);
-          // Add a short delay after errors to prevent rapid retries
-          await this.delay(5000);
+          try {
+            await this.checkNow();
+            this.deps.healthTracker?.recordCycleCompleted(this.getNow());
+          } catch (err) {
+            const errObj = err instanceof Error ? err : new Error(String(err));
+            error('Error during match check:', errObj);
+            this.deps.healthTracker?.recordCycleError(errObj.message, this.getNow());
+            if (!this.shouldStop) {
+              await this.delay(5000);
+            }
+          }
+
+          const elapsedTime = Date.now() - startTime;
+          const delayTime = Math.max(0, this.deps.options.checkIntervalMs - elapsedTime);
+
+          if (!this.shouldStop) {
+            await this.delay(delayTime);
+          }
         }
-
-        // Calculate time spent and adjust delay to maintain consistent interval
-        const elapsedTime = Date.now() - startTime;
-        const delayTime = Math.max(0, this.deps.options.checkIntervalMs - elapsedTime);
-
-        if (!this.shouldStop) {
-          await this.delay(delayTime);
-        }
+      } finally {
+        this.activeDelayCancel = null;
+        this.isRunning = false;
+        this.monitoringPromise = null;
+        this.deps.healthTracker?.markMonitoringActive(false);
+        monitor('Match monitoring stopped');
       }
-    } finally {
-      this.isRunning = false;
-      monitor('Match monitoring stopped');
-    }
+    };
+
+    const loopPromise = runLoop();
+    this.monitoringPromise = loopPromise;
+    await loopPromise;
   }
 
-  /**
-   * Stops the match monitoring process
-   */
   public stopMonitoring(): void {
     if (!this.isRunning) {
       warn('Match monitoring is not running');
@@ -107,19 +137,62 @@ export class MatchMonitorService {
 
     monitor('Stopping match monitoring...');
     this.shouldStop = true;
+    this.activeDelayCancel?.();
   }
 
-  /**
-   * Delays execution for the specified time
-   * @param ms Time to delay in milliseconds
-   * @returns A promise that resolves after the delay
-   */
+  public async stopAndWait(timeoutMs: number): Promise<boolean> {
+    this.stopMonitoring();
+
+    const pending = this.monitoringPromise;
+    if (!pending) {
+      return true;
+    }
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    const completed = await Promise.race([
+      pending.then(
+        () => true,
+        () => true
+      ),
+      new Promise<boolean>((resolve) => {
+        timeoutHandle = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+    }
+
+    return completed;
+  }
+
   private async delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    if (this.shouldStop || ms <= 0) {
+      return;
+    }
+
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.activeDelayCancel = null;
+        resolve();
+      }, ms);
+
+      this.activeDelayCancel = () => {
+        clearTimeout(timer);
+        this.activeDelayCancel = null;
+        resolve();
+      };
+    });
   }
 
   public async checkNow(): Promise<void> {
     const cycleStartTime = Date.now();
+    const { channelId, maxMatchesToProcess } = this.deps.options;
+    const maxDeliveryAttempts =
+      this.deps.options.maxDeliveryAttempts ?? DEFAULT_MAX_DELIVERY_ATTEMPTS;
+    const baseRetryDelayMs = this.deps.options.baseRetryDelayMs ?? DEFAULT_BASE_RETRY_DELAY_MS;
+    const maxRetryDelayMs = this.deps.options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
+
     const players = await this.deps.playerRepository.getAllPlayers();
 
     if (players.length === 0) {
@@ -127,150 +200,205 @@ export class MatchMonitorService {
       return;
     }
 
-    const playerNames = players.map((player) => player.name);
-
-    // Get players data from PUBG API
     const allPlayersData: Player[] = [];
-    for (const playerName of playerNames) {
+    for (const player of players) {
       try {
-        const playerResponse = await this.deps.pubgClient.players.getPlayerByName(playerName);
-        if (Array.isArray(playerResponse.data)) {
-          allPlayersData.push(...playerResponse.data);
-        } else {
-          allPlayersData.push(playerResponse.data as Player);
+        const playerResponse = await this.deps.pubgClient.players.getPlayerById(player.pubgId);
+        const playerList = Array.isArray(playerResponse.data)
+          ? playerResponse.data
+          : playerResponse.data
+            ? [playerResponse.data as Player]
+            : [];
+        const playerData = playerList[0];
+
+        if (!playerData) {
+          warn('PUBG API returned no player record for monitored account', {
+            pubgId: player.pubgId,
+            playerName: player.name,
+          });
+          continue;
         }
 
-        // Save to storage for compatibility
-        const playerData = Array.isArray(playerResponse.data)
-          ? playerResponse.data[0]
-          : (playerResponse.data as Player);
+        allPlayersData.push(playerData);
         await this.deps.playerRepository.savePlayer({
           id: playerData.id,
           type: playerData.type,
           attributes: playerData.attributes,
           relationships: playerData.relationships,
         });
-      } catch (error) {
-        warn(`Failed to get data for player ${playerName}: ${error}`);
+      } catch (err) {
+        warn('Failed to fetch monitored player by account ID', {
+          pubgId: player.pubgId,
+          playerName: player.name,
+          reason: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
-    // Log players with their match counts
     const playerMatchInfo = allPlayersData
       .map((player) => {
-        const matchCount = player.relationships.matches.data.length;
-        return `${player.attributes.name}(${matchCount})`;
+        const matchCount = player.relationships?.matches?.data?.length ?? 0;
+        const displayName = player.attributes?.name ?? player.id;
+        return `${displayName}(${matchCount})`;
       })
       .join(', ');
     info(`Checking for new matches for ${players.length} players: ${playerMatchInfo}`);
 
-    // OPTIMIZED: Collect all unique match IDs first WITHOUT fetching details
-    const uniqueMatchIds = new Map<string, MatchMonitorPlayer[]>();
-
+    const candidateMatchIdSet = new Set<string>();
     for (const player of allPlayersData) {
-      const matches = player.relationships.matches.data.slice(0, 5);
-
+      const matches = player.relationships?.matches?.data?.slice(0, 5) ?? [];
       for (const match of matches) {
-        if (!uniqueMatchIds.has(match.id)) {
-          uniqueMatchIds.set(match.id, [{ id: player.id, name: player.attributes.name }]);
-        } else {
-          const existingPlayers = uniqueMatchIds.get(match.id)!;
-          existingPlayers.push({ id: player.id, name: player.attributes.name });
+        if (match.id) {
+          candidateMatchIdSet.add(match.id);
         }
       }
     }
+    const candidateMatchIds = [...candidateMatchIdSet];
 
-    // Filter out already processed matches BEFORE making API calls
-    const processedMatches = await this.deps.processedMatchRepository.getProcessedMatches();
-    debug(`Retrieved ${processedMatches.length} previously processed matches`);
-
-    const newMatchIds = [...uniqueMatchIds.keys()]
-      .filter((matchId) => !processedMatches.includes(matchId))
-      .slice(0, this.deps.options.maxMatchesToProcess);
-
-    if (newMatchIds.length === 0) {
-      debug('No new matches found');
-      return;
-    }
-
-    monitor(`Found ${newMatchIds.length} new matches to process`);
-
-    // OPTIMIZED: Only fetch match details for NEW matches
-    const newMatches: MatchMonitorMatchGroup[] = [];
-
-    for (const matchId of newMatchIds) {
-      try {
-        const response = await this.deps.pubgClient.matches.getMatch(matchId);
-        const interpreted = this.deps.matchInterpreter.interpret(response);
-
-        // Persist match data to DB
-        try {
-          await this.deps.matchRepository.saveMatch(interpreted);
-        } catch (saveErr) {
-          warn(`Failed to save match ${matchId} to DB: ${saveErr}`);
-        }
-
-        newMatches.push({
-          match: interpreted,
-          monitoredPlayers: uniqueMatchIds.get(matchId)!,
-        });
-
-        // Add small delay between API calls to avoid hitting rate limits
-        if (newMatchIds.indexOf(matchId) < newMatchIds.length - 1) {
-          await this.delay(1000); // 1 second delay between match detail fetches
-        }
-      } catch (matchError) {
-        error(`Error fetching details for match ${matchId}:`, matchError as Error);
-        // Continue with other matches even if one fails
-      }
-    }
-
-    // Sort matches chronologically (oldest first)
-    newMatches.sort(
-      (left, right) => left.match.playedAt.getTime() - right.match.playedAt.getTime()
+    const alreadyProcessed =
+      await this.deps.processedMatchRepository.findProcessedMatchIds(candidateMatchIds);
+    const discoveredCount = await this.deps.matchDeliveryRepository.recordDiscoveredMatches(
+      channelId,
+      candidateMatchIds,
+      alreadyProcessed
     );
 
+    const eligibleDeliveries = await this.deps.matchDeliveryRepository.findEligibleDeliveries(
+      channelId,
+      this.getNow(),
+      maxMatchesToProcess
+    );
+
+    const monitoredAccountIds = players.map((player) => player.pubgId);
     let processedCount = 0;
     let failedCount = 0;
 
-    for (const pending of newMatches) {
+    if (eligibleDeliveries.length > 0) {
+      monitor(`Found ${eligibleDeliveries.length} eligible match deliveries to process`);
+    }
+
+    for (const delivery of eligibleDeliveries) {
+      if (this.shouldStop) {
+        break;
+      }
+
       try {
-        debug(
-          `Processing match ${pending.match.matchId} with ${pending.monitoredPlayers.length} monitored players`
-        );
+        const { matchId, sentBatchCount, totalBatches, batchPayload } = delivery;
+        if (totalBatches !== null && sentBatchCount === totalBatches) {
+          await this.deps.matchDeliveryRepository.markCompleted(matchId, channelId, totalBatches);
+          processedCount += 1;
+          continue;
+        }
 
-        const summary = this.deps.matchInterpreter.createSummary(
-          pending.match,
-          pending.monitoredPlayers.map((player) => player.name)
-        );
-        if (summary) {
-          await this.deps.discordBot.sendMatchSummary(this.deps.options.channelId, summary);
-          await this.deps.processedMatchRepository.addProcessedMatch(pending.match.matchId);
-          processedCount++;
-          debug(`Match ${pending.match.matchId} processed successfully`);
+        // The checkpoint indexes the original payload. Analysis and batch boundaries
+        // can change on a retry (for example when telemetry becomes unavailable).
+        let batches: EmbedBuilder[][];
+        if (batchPayload !== null) {
+          const saved = JSON.parse(batchPayload);
+          if (
+            !Array.isArray(saved) ||
+            saved.length !== totalBatches ||
+            sentBatchCount > saved.length ||
+            saved.some((batch) => !Array.isArray(batch) || !batch.length)
+          ) {
+            throw new Error('Invalid saved Discord batches');
+          }
+          batches = saved.map((batch) => batch.map((embed: APIEmbed) => EmbedBuilder.from(embed)));
         } else {
-          warn(`Failed to create summary for match ${pending.match.matchId}`);
-          failedCount++;
+          if (sentBatchCount > 0) {
+            throw new Error(
+              'Missing original Discord batches for partial delivery. Reset the match to replay it.'
+            );
+          }
+          const processed = await this.deps.matchProcessing.loadAndAnalyzeMatch(
+            matchId,
+            monitoredAccountIds
+          );
+          if (!processed.analyzedMatch) {
+            warn('Match contains no monitored players; marking delivery completed', {
+              matchId,
+              outcome: 'no_monitored_players',
+            });
+            await this.deps.matchDeliveryRepository.markCompleted(matchId, channelId, 0);
+            continue;
+          }
+          batches = createEmbedBatches(
+            this.deps.matchPresentation.createEmbeds(processed.analyzedMatch)
+          );
+          if (batches.length === 0) throw new Error('No embeds were created for match summary');
+          await this.deps.matchDeliveryRepository.markDelivering(
+            matchId,
+            channelId,
+            batches.length,
+            JSON.stringify(batches)
+          );
+        }
+        await this.deps.discordBot.sendEmbedBatches(channelId, batches, {
+          startBatchIndex: sentBatchCount,
+          onBatchSent: (count) =>
+            this.deps.matchDeliveryRepository.recordBatchSent(matchId, channelId, count),
+        });
+        await this.deps.matchDeliveryRepository.markCompleted(matchId, channelId, batches.length);
+        processedCount += 1;
+      } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : String(err);
+        const nextAttempts = delivery.attempts + 1;
+        const terminal = nextAttempts >= maxDeliveryAttempts;
+        const backoffMs = Math.min(baseRetryDelayMs * 2 ** (nextAttempts - 1), maxRetryDelayMs);
+        const nextRetryAt = terminal ? null : new Date(this.getNow().getTime() + backoffMs);
+
+        try {
+          await this.deps.matchDeliveryRepository.recordAttemptFailure(
+            delivery.matchId,
+            channelId,
+            errorMessage,
+            nextRetryAt,
+            terminal
+          );
+        } catch (recordErr) {
+          error('Failed to persist delivery attempt failure', {
+            matchId: delivery.matchId,
+            reason: recordErr instanceof Error ? recordErr.message : String(recordErr),
+          });
         }
 
-        // Add small delay between matches to spread out API calls
-        if (newMatches.indexOf(pending) < newMatches.length - 1) {
-          await this.delay(2000); // 2 second delay between match processing
-        }
-      } catch (matchError) {
-        error(`Error processing match ${pending.match.matchId}:`, matchError as Error);
-        failedCount++;
+        error('Error processing match delivery', {
+          matchId: delivery.matchId,
+          attempts: nextAttempts,
+          terminal,
+          nextRetryAt: nextRetryAt?.toISOString() ?? null,
+          reason: errorMessage,
+        });
+        failedCount += 1;
       }
     }
 
-    // Summary log with performance metrics
-    const cycleTime = Date.now() - cycleStartTime;
-    if (processedCount > 0 || failedCount > 0) {
-      success(
-        `Match cycle completed: ${processedCount} processed, ${failedCount} failed (${cycleTime}ms)`
+    let pendingStats: PendingDeliveryStats | undefined;
+    try {
+      pendingStats = await this.deps.matchDeliveryRepository.getPendingStats(
+        channelId,
+        this.getNow()
       );
+    } catch (statsErr) {
+      warn('Failed to load pending delivery metrics', {
+        channelId,
+        reason: statsErr instanceof Error ? statsErr.message : String(statsErr),
+      });
+    }
+
+    const cycleDurationMs = Date.now() - cycleStartTime;
+    const cycleMetrics = {
+      cycleDurationMs,
+      discoveredCount,
+      processedCount,
+      failedCount,
+      pendingStats,
+    };
+
+    if (processedCount > 0 || failedCount > 0 || discoveredCount > 0) {
+      success('Match cycle completed', cycleMetrics);
     } else {
-      debug(`Match cycle completed: no new matches (${cycleTime}ms)`);
+      debug('Match cycle completed', cycleMetrics);
     }
   }
 }

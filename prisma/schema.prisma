@@ -128,3 +128,31 @@ model PlayerSeasonCache {
   @@index([platform, accountId])
   @@map("player_season_cache")
 }
+
+
+enum MatchDeliveryStatus {
+  PENDING
+  DELIVERING
+  COMPLETED
+  FAILED
+}
+
+model MatchDelivery {
+  id             String              @id @default(uuid())
+  matchId        String
+  channelId      String
+  status         MatchDeliveryStatus @default(PENDING)
+  sentBatchCount Int                 @default(0)
+  totalBatches   Int?
+  batchPayload   String?
+  attempts       Int                 @default(0)
+  nextRetryAt    DateTime?
+  lastError      String?
+  discoveredAt   DateTime            @default(now())
+  completedAt    DateTime?
+  updatedAt      DateTime            @updatedAt
+
+  @@unique([matchId, channelId])
+  @@index([channelId, status, nextRetryAt])
+  @@map("match_deliveries")
+}

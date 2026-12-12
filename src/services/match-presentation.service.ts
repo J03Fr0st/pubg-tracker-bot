@@ -5,49 +5,84 @@ import {
   type LogPlayerMakeGroggy,
   type LogPlayerRevive,
   MAP_NAMES,
-  type PubgClient,
-  type TelemetryEvent,
 } from '@j03fr0st/pubg-ts';
 import { EmbedBuilder } from 'discord.js';
-import type { TelemetryRepository } from '../data/repositories/telemetry.repository';
 import type {
   AssistInfo,
   KillChain,
   MatchAnalysis,
   PlayerAnalysis,
-  TrackedPlayerIdentity,
 } from '../types/analytics-results.types';
 import type { CoachingNarration } from '../types/coaching.types';
-import type { MatchParticipantStats, MatchSummary, MatchSummaryPlayer } from '../types/match.types';
+import type {
+  AnalyzedMatch,
+  MatchParticipantStats,
+  MatchSummary,
+  MatchSummaryPlayer,
+  MatchSummaryRoster,
+} from '../types/match.types';
 import { DamageInfoUtils } from '../utils/damage-info.util';
-import { debug, error, warn } from '../utils/logger';
 import { MatchColorUtil } from '../utils/match-colors.util';
-import {
-  calculateLobbyDifficulty,
-  calculateOpponentDifficulty,
-  isBotAccountId,
-  type LobbyDifficultyResult,
-  type OpponentDifficultyResult,
+import type {
+  LobbyDifficultyResult,
+  OpponentDifficultyResult,
 } from '../utils/match-difficulty.util';
-import type { CoachingPipelineService } from './coaching-pipeline.service';
-import type { PlayerStatsService } from './player-stats.service';
-import type { TelemetryProcessorService } from './telemetry-processor.service';
 
-export interface MatchPresentationDependencies {
-  pubgClient: PubgClient;
-  telemetryRepository: TelemetryRepository;
-  telemetryProcessor: TelemetryProcessorService;
-  playerStatsService: PlayerStatsService;
-  coachingPipeline: CoachingPipelineService;
+export interface MatchAssetLookup {
+  getMapName?(mapCode: string): string | undefined;
+  getGameModeName?(gameModeCode: string): string | undefined;
+  getDamageCauserName?(weaponCode: string): string | undefined;
 }
 
 export class MatchPresentationService {
-  public constructor(private readonly deps: MatchPresentationDependencies) {}
+  public constructor(private readonly assets?: MatchAssetLookup) {}
 
-  public async createEmbeds(summary: MatchSummary): Promise<EmbedBuilder[]> {
-    const { mapName, gameMode, playedAt, players, matchId } = summary;
-    const teamRankText = summary.teamRank ? `#${summary.teamRank}` : 'N/A';
+  public createEmbeds(analyzedMatch: AnalyzedMatch): EmbedBuilder[] {
+    const {
+      summary,
+      matchAnalysis,
+      opponentDifficulty,
+      lobbyDifficulty,
+      seasonStats,
+      coachingNarration,
+    } = analyzedMatch;
+    const { matchId, players } = summary;
     const matchColor = MatchColorUtil.generateMatchColor(matchId);
+
+    const mainEmbed = this.createMainEmbed(
+      summary,
+      matchColor,
+      lobbyDifficulty,
+      opponentDifficulty
+    );
+    const participantStats = this.buildParticipantStatsMap(summary.lobbyPlayers);
+    const playerEmbeds = players.map((player) => {
+      const analysis = this.findPlayerAnalysis(matchAnalysis, player);
+      return analysis
+        ? this.createEnhancedPlayerEmbed(
+            player,
+            analysis,
+            matchColor,
+            matchId,
+            participantStats,
+            seasonStats
+          )
+        : this.createBasicPlayerEmbed(player, matchColor, matchId);
+    });
+    const coachingEmbeds = coachingNarration
+      ? this.buildCoachingEmbeds(coachingNarration, matchColor)
+      : [];
+
+    return [mainEmbed, ...playerEmbeds, ...coachingEmbeds];
+  }
+
+  private createMainEmbed(
+    summary: MatchSummary,
+    matchColor: number,
+    lobbyDifficulty?: LobbyDifficultyResult,
+    opponentDifficulty?: OpponentDifficultyResult
+  ): EmbedBuilder {
+    const { mapName, gameMode, playedAt, matchId } = summary;
     const dateString = playedAt
       .toLocaleTimeString('en-ZA', {
         year: 'numeric',
@@ -59,135 +94,116 @@ export class MatchPresentationService {
         timeZone: 'Africa/Johannesburg',
       })
       .replace(',', '');
-    const totalDamage = players.reduce((acc, player) => acc + player.stats.damageDealt, 0);
-    const totalKills = players.reduce((acc, player) => acc + player.stats.kills, 0);
-    const totalDBNOs = players.reduce((acc, player) => acc + player.stats.DBNOs, 0);
+
     const mainDescriptionLines = [
       `⏰ **${dateString}**`,
       `🗺️ **${this.formatMapName(mapName)}** • ${this.formatGameMode(gameMode)}`,
-      '',
-      '**Team Performance**',
-      `🏆 Placement: **${teamRankText}**`,
-      `👥 Squad Size: **${players.length} players**`,
-      '',
-      '**Combat Summary**',
-      `⚔️ Total Kills: **${totalKills}**`,
-      `🔻 Total Knocks: **${totalDBNOs}**`,
-      `💥 Total Damage: **${Math.round(totalDamage)}**`,
     ];
-    const mainEmbed = new EmbedBuilder()
+
+    const effectiveRosters = this.resolveEffectiveRosters(summary);
+    if (effectiveRosters.length === 1) {
+      const roster = effectiveRosters[0];
+      const rank = roster.teamRank > 0 ? roster.teamRank : summary.teamRank;
+      const teamRankText = rank ? `#${rank}` : 'N/A';
+      const totalDamage = roster.players.reduce((acc, player) => acc + player.stats.damageDealt, 0);
+      const totalKills = roster.players.reduce((acc, player) => acc + player.stats.kills, 0);
+      const totalDBNOs = roster.players.reduce((acc, player) => acc + player.stats.DBNOs, 0);
+
+      mainDescriptionLines.push(
+        '',
+        '**Team Performance**',
+        `🏆 Placement: **${teamRankText}**`,
+        `👥 Squad Size: **${roster.players.length} players**`,
+        '',
+        '**Combat Summary**',
+        `⚔️ Total Kills: **${totalKills}**`,
+        `🔻 Total Knocks: **${totalDBNOs}**`,
+        `💥 Total Damage: **${Math.round(totalDamage)}**`
+      );
+      if (lobbyDifficulty) {
+        mainDescriptionLines.push(this.formatLobbyDifficulty(lobbyDifficulty));
+      }
+      if (opponentDifficulty) {
+        mainDescriptionLines.push(this.formatOpponentDifficulty(opponentDifficulty));
+      }
+    } else {
+      for (const [index, roster] of effectiveRosters.entries()) {
+        const teamRankText = roster.teamRank > 0 ? `#${roster.teamRank}` : 'N/A';
+        const squadWord = roster.players.length === 1 ? 'player' : 'players';
+        const totalDamage = roster.players.reduce(
+          (acc, player) => acc + player.stats.damageDealt,
+          0
+        );
+        const totalKills = roster.players.reduce((acc, player) => acc + player.stats.kills, 0);
+        const totalDBNOs = roster.players.reduce((acc, player) => acc + player.stats.DBNOs, 0);
+
+        mainDescriptionLines.push(
+          '',
+          `**Team ${index + 1} (Placement ${teamRankText})**`,
+          `👥 Squad Size: **${roster.players.length} ${squadWord}**`,
+          `⚔️ Total Kills: **${totalKills}**`,
+          `🔻 Total Knocks: **${totalDBNOs}**`,
+          `💥 Total Damage: **${Math.round(totalDamage)}**`
+        );
+      }
+
+      if (lobbyDifficulty || opponentDifficulty) {
+        mainDescriptionLines.push('');
+        if (lobbyDifficulty) {
+          mainDescriptionLines.push(this.formatLobbyDifficulty(lobbyDifficulty));
+        }
+        if (opponentDifficulty) {
+          mainDescriptionLines.push(this.formatOpponentDifficulty(opponentDifficulty));
+        }
+      }
+    }
+
+    return new EmbedBuilder()
       .setTitle('🎮 PUBG Match Summary')
       .setDescription(mainDescriptionLines.join('\n'))
       .setColor(matchColor)
       .setFooter({ text: `PUBG Match Tracker - ${matchId}` })
       .setTimestamp(playedAt);
-
-    if (!summary.telemetryUrl) {
-      debug('No telemetry URL available, using basic player embeds');
-      return [mainEmbed, ...this.createBasicPlayerEmbeds(players, matchColor, matchId)];
-    }
-
-    try {
-      const enhancedMainEmbed = new EmbedBuilder(mainEmbed.toJSON());
-      const enhancedDescriptionLines = [...mainDescriptionLines];
-      const { matchAnalysis, rawEvents } = await this.loadAnalysis(summary);
-      let seasonStats = await this.applyOpponentDifficulty(
-        enhancedMainEmbed,
-        enhancedDescriptionLines,
-        matchAnalysis,
-        players,
-        gameMode
-      );
-      seasonStats = await this.applyLobbyDifficulty(
-        enhancedMainEmbed,
-        enhancedDescriptionLines,
-        summary.matchId,
-        summary.lobbyPlayers,
-        gameMode,
-        seasonStats
-      );
-      const participantStats = this.buildParticipantStatsMap(summary.lobbyPlayers);
-      const playerEmbeds = players.map((player) => {
-        const analysis = matchAnalysis.playerAnalyses.get(player.name);
-        return analysis
-          ? this.createEnhancedPlayerEmbed(
-              player,
-              analysis,
-              matchColor,
-              matchId,
-              participantStats,
-              seasonStats
-            )
-          : this.createBasicPlayerEmbed(player, matchColor, matchId);
-      });
-      const coachingEmbeds = await this.createCoachingEmbeds(
-        matchAnalysis,
-        players.map((player) => ({ name: player.name, accountId: player.pubgId })),
-        rawEvents,
-        matchColor
-      );
-      return [enhancedMainEmbed, ...playerEmbeds, ...coachingEmbeds];
-    } catch (err) {
-      error(`Telemetry processing failed: ${(err as Error).message}`);
-      return [mainEmbed, ...this.createBasicPlayerEmbeds(players, matchColor, matchId)];
-    }
   }
 
-  private async loadAnalysis(summary: MatchSummary): Promise<{
-    matchAnalysis: MatchAnalysis;
-    rawEvents: TelemetryEvent[];
-  }> {
-    let cached: Awaited<ReturnType<TelemetryRepository['getTelemetry']>>;
-    try {
-      cached = await this.deps.telemetryRepository.getTelemetry(summary.matchId);
-    } catch (err) {
-      warn(`Failed to read telemetry cache for ${summary.matchId}: ${err}`);
-      cached = { kind: 'miss' };
-    }
-    if (cached.kind === 'hit') {
-      for (const player of summary.players) {
-        const analysis = cached.matchAnalysis.playerAnalyses.get(player.name);
-        if (analysis && !analysis.accountId) {
-          analysis.accountId = player.pubgId;
-        }
-      }
-      return { matchAnalysis: cached.matchAnalysis, rawEvents: cached.rawEvents };
-    }
-    if (cached.kind === 'corrupt') {
-      warn(`Ignoring corrupt telemetry cache for ${summary.matchId}: ${cached.reason}`);
+  private resolveEffectiveRosters(summary: MatchSummary): MatchSummaryRoster[] {
+    if (summary.rosters && summary.rosters.length > 0) {
+      return summary.rosters;
     }
 
-    const rawEvents = await this.deps.pubgClient.matches.getTelemetry(summary.matchId);
-    const matchAnalysis = await this.deps.telemetryProcessor.processMatchTelemetry(
-      rawEvents,
-      summary.matchId,
-      summary.playedAt,
-      summary.players.map((player) => ({ name: player.name, accountId: player.pubgId }))
+    return [
+      {
+        rosterId: 'default',
+        teamRank: summary.teamRank ?? 0,
+        won: summary.teamRank === 1,
+        players: summary.players,
+        monitoredAccountIds: summary.monitoredAccountIds ?? [],
+      },
+    ];
+  }
+
+  private findPlayerAnalysis(
+    matchAnalysis: MatchAnalysis | undefined,
+    player: MatchSummaryPlayer
+  ): PlayerAnalysis | undefined {
+    if (!matchAnalysis) {
+      return undefined;
+    }
+
+    return (
+      (player.pubgId ? matchAnalysis.playerAnalyses.get(player.pubgId) : undefined) ??
+      matchAnalysis.playerAnalyses.get(player.name)
     );
-    this.deps.telemetryRepository
-      .saveTelemetry(rawEvents, matchAnalysis)
-      .catch((err) => debug(`Failed to cache telemetry for ${summary.matchId}: ${err}`));
-    return { matchAnalysis, rawEvents };
   }
 
   private formatMapName(mapCode: string): string {
-    return MAP_NAMES?.[mapCode] || this.deps.pubgClient.assets.getMapName(mapCode) || mapCode;
+    return MAP_NAMES?.[mapCode] || this.assets?.getMapName?.(mapCode) || mapCode;
   }
 
   private formatGameMode(gameModeCode: string): string {
     return (
-      GAME_MODES?.[gameModeCode] ||
-      this.deps.pubgClient.assets.getGameModeName(gameModeCode) ||
-      gameModeCode
+      GAME_MODES?.[gameModeCode] || this.assets?.getGameModeName?.(gameModeCode) || gameModeCode
     );
-  }
-
-  private createBasicPlayerEmbeds(
-    players: MatchSummaryPlayer[],
-    matchColor: number,
-    matchId: string
-  ): EmbedBuilder[] {
-    return players.map((player) => this.createBasicPlayerEmbed(player, matchColor, matchId));
   }
 
   private createBasicPlayerEmbed(
@@ -372,42 +388,40 @@ export class MatchPresentationService {
     >,
     seasonStats?: Map<string, { kd: number; adr: number }>
   ): string {
+    const hasTimestamp = <T extends { _D?: string }>(event: T): event is T & { _D: string } =>
+      typeof event._D === 'string' && event._D.length > 0;
+
     const priorityEvents = [
-      ...analysis.killEvents
-        .filter((event) => event._D)
-        .map((event) => ({
-          type: 'kill',
-          event,
-          time: new Date(event._D!),
-        })),
-      ...analysis.knockdownEvents
-        .filter((event) => event._D)
-        .map((event) => ({
-          type: 'knockdown',
-          event,
-          time: new Date(event._D!),
-        })),
-      ...analysis.deathEvents
-        .filter((event) => event._D)
-        .map((event) => ({
-          type: 'death',
-          event,
-          time: new Date(event._D!),
-        })),
-      ...analysis.knockedDownEvents
-        .filter((event) => event._D)
-        .map((event) => ({
-          type: 'knocked',
-          event,
-          time: new Date(event._D!),
-        })),
-      ...analysis.reviveEvents
-        .filter((event) => event._D)
-        .map((event) => ({
-          type: 'revive',
-          event,
-          time: new Date(event._D!),
-        })),
+      ...analysis.killEvents.filter(hasTimestamp).map((event) => ({
+        type: 'kill' as const,
+        event,
+        eventTime: event._D,
+        time: new Date(event._D),
+      })),
+      ...analysis.knockdownEvents.filter(hasTimestamp).map((event) => ({
+        type: 'knockdown' as const,
+        event,
+        eventTime: event._D,
+        time: new Date(event._D),
+      })),
+      ...analysis.deathEvents.filter(hasTimestamp).map((event) => ({
+        type: 'death' as const,
+        event,
+        eventTime: event._D,
+        time: new Date(event._D),
+      })),
+      ...analysis.knockedDownEvents.filter(hasTimestamp).map((event) => ({
+        type: 'knocked' as const,
+        event,
+        eventTime: event._D,
+        time: new Date(event._D),
+      })),
+      ...analysis.reviveEvents.filter(hasTimestamp).map((event) => ({
+        type: 'revive' as const,
+        event,
+        eventTime: event._D,
+        time: new Date(event._D),
+      })),
     ]
       .sort((left, right) => left.time.getTime() - right.time.getTime())
       .slice(0, 100);
@@ -423,8 +437,8 @@ export class MatchPresentationService {
       if (season) text += ` | ${season.kd} K/D, ${season.adr} ADR`;
       return text;
     };
-    const timeline = priorityEvents.map(({ type, event }) => {
-      const matchTime = this.formatMatchTime(event._D!, analysis.matchStartTime);
+    const timeline = priorityEvents.map(({ type, event, eventTime }) => {
+      const matchTime = this.formatMatchTime(eventTime, analysis.matchStartTime);
       if (type === 'kill') {
         const kill = event as LogPlayerKillV2;
         const victimName = kill.victim?.name || 'Unknown Player';
@@ -505,7 +519,7 @@ export class MatchPresentationService {
   private getReadableDamageCauserName(weaponCode: string): string {
     const dictionaryName = DAMAGE_CAUSER_NAME?.[weaponCode];
     if (dictionaryName) return dictionaryName;
-    const assetName = this.deps.pubgClient.assets.getDamageCauserName(weaponCode);
+    const assetName = this.assets?.getDamageCauserName?.(weaponCode);
     if (assetName && assetName !== weaponCode) return assetName;
     const commonWeapons: Record<string, string> = {
       WeapMk12_C: 'Mk12',
@@ -557,135 +571,9 @@ export class MatchPresentationService {
       .trim();
   }
 
-  private async applyOpponentDifficulty(
-    mainEmbed: EmbedBuilder,
-    mainDescriptionLines: string[],
-    matchAnalysis: MatchAnalysis,
-    players: MatchSummaryPlayer[],
-    gameMode: string
-  ): Promise<Map<string, { kd: number; adr: number }> | undefined> {
-    const opponentAccountIds = this.collectOpponentAccountIds(matchAnalysis, players);
-    if (opponentAccountIds.length === 0) {
-      return undefined;
-    }
-
-    let seasonStats: Map<string, { kd: number; adr: number }> | undefined;
-    try {
-      seasonStats = await this.deps.playerStatsService.getSeasonStats(opponentAccountIds, gameMode);
-    } catch (err) {
-      warn(`Opponent difficulty failed to fetch season stats: ${err}`);
-    }
-
-    if (seasonStats) {
-      const difficulty = calculateOpponentDifficulty(opponentAccountIds, seasonStats);
-      if (difficulty) {
-        mainDescriptionLines.push(this.formatOpponentDifficulty(difficulty));
-        mainEmbed.setDescription(mainDescriptionLines.join('\n'));
-      }
-    }
-    return seasonStats;
-  }
-
-  private collectOpponentAccountIds(
-    matchAnalysis: MatchAnalysis,
-    players: MatchSummaryPlayer[]
-  ): string[] {
-    const trackedAccountIds = new Set(players.map((player) => player.pubgId));
-    const opponentAccountIds = new Set<string>();
-    const addOpponent = (accountId?: string) => {
-      if (!accountId || trackedAccountIds.has(accountId) || isBotAccountId(accountId)) {
-        return;
-      }
-      opponentAccountIds.add(accountId);
-    };
-
-    for (const player of players) {
-      const analysis = matchAnalysis.playerAnalyses.get(player.name);
-      if (!analysis) continue;
-      for (const event of analysis.killEvents) addOpponent(event.victim?.accountId);
-      for (const event of analysis.deathEvents) addOpponent(event.killer?.accountId);
-      for (const event of analysis.knockdownEvents) addOpponent(event.victim?.accountId);
-      for (const event of analysis.knockedDownEvents) addOpponent(event.attacker?.accountId);
-    }
-
-    return Array.from(opponentAccountIds);
-  }
-
   private formatOpponentDifficulty(difficulty: OpponentDifficultyResult): string {
     const opponentWord = difficulty.opponentCount === 1 ? 'opponent' : 'opponents';
     return `⚔️ Opponent Difficulty: **${difficulty.label}** (${difficulty.score}/100, ${difficulty.opponentCount} ${opponentWord})`;
-  }
-
-  private async applyLobbyDifficulty(
-    mainEmbed: EmbedBuilder,
-    mainDescriptionLines: string[],
-    matchId: string,
-    lobbyPlayers: MatchSummaryPlayer[],
-    gameMode: string,
-    existingSeasonStats?: Map<string, { kd: number; adr: number }>
-  ): Promise<Map<string, { kd: number; adr: number }> | undefined> {
-    const lobbyAccountIds = Array.from(
-      new Set(lobbyPlayers.map((player) => player.pubgId).filter(Boolean))
-    );
-    if (lobbyAccountIds.length === 0) {
-      return existingSeasonStats;
-    }
-
-    const seasonStats = new Map(existingSeasonStats ?? []);
-    const humanAccountIds = lobbyAccountIds.filter((id) => !isBotAccountId(id));
-    const missingHumanAccountIds = humanAccountIds.filter((id) => !seasonStats.has(id));
-    if (missingHumanAccountIds.length > 0) {
-      try {
-        const fetchedStats = await this.deps.playerStatsService.getSeasonStats(
-          missingHumanAccountIds,
-          gameMode
-        );
-        for (const [accountId, stats] of fetchedStats) {
-          seasonStats.set(accountId, stats);
-        }
-      } catch (err) {
-        warn(`Lobby difficulty failed to fetch season stats: ${err}`);
-      }
-    }
-
-    const difficulty = calculateLobbyDifficulty(lobbyAccountIds, seasonStats);
-    if (!difficulty) {
-      return seasonStats;
-    }
-    this.upsertMainDescriptionLine(
-      mainDescriptionLines,
-      'Lobby Difficulty:',
-      this.formatLobbyDifficulty(difficulty),
-      'Opponent Difficulty:'
-    );
-    mainEmbed.setDescription(mainDescriptionLines.join('\n'));
-    debug('Lobby difficulty rendered', { matchId, score: difficulty.score });
-    return seasonStats;
-  }
-
-  private upsertMainDescriptionLine(
-    mainDescriptionLines: string[],
-    prefix: string,
-    line: string,
-    beforePrefix?: string
-  ): void {
-    const existingLineIndex = mainDescriptionLines.findIndex((existing) =>
-      existing.includes(prefix)
-    );
-    if (existingLineIndex >= 0) {
-      mainDescriptionLines[existingLineIndex] = line;
-      return;
-    }
-    if (beforePrefix) {
-      const beforeIndex = mainDescriptionLines.findIndex((existing) =>
-        existing.includes(beforePrefix)
-      );
-      if (beforeIndex >= 0) {
-        mainDescriptionLines.splice(beforeIndex, 0, line);
-        return;
-      }
-    }
-    mainDescriptionLines.push(line);
   }
 
   private formatLobbyDifficulty(difficulty: LobbyDifficultyResult): string {
@@ -693,28 +581,6 @@ export class MatchPresentationService {
     const humanWord = difficulty.humanCount === 1 ? 'human' : 'humans';
     const botWord = difficulty.botCount === 1 ? 'bot' : 'bots';
     return `🏟️ Lobby Difficulty: **${difficulty.label}** (${difficulty.score}/100, ${difficulty.playerCount} ${playerWord}: ${difficulty.humanCount} ${humanWord}, ${difficulty.botCount} ${botWord})`;
-  }
-
-  private async createCoachingEmbeds(
-    matchAnalysis: MatchAnalysis,
-    trackedPlayers: TrackedPlayerIdentity[],
-    rawEvents: TelemetryEvent[],
-    matchColor: number
-  ): Promise<EmbedBuilder[]> {
-    try {
-      const result = await this.deps.coachingPipeline.run(matchAnalysis, trackedPlayers, rawEvents);
-      if (result.kind === 'empty') {
-        return [];
-      }
-      if (result.kind === 'failed') {
-        error(`Coaching pipeline failed at ${result.stage}: ${result.reason}`);
-        return [];
-      }
-      return this.buildCoachingEmbeds(result.narration, matchColor);
-    } catch (err) {
-      error(`Coaching pipeline failed: ${err}`);
-      return [];
-    }
   }
 
   private buildCoachingEmbeds(narration: CoachingNarration, matchColor: number): EmbedBuilder[] {

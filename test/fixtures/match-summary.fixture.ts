@@ -2,6 +2,7 @@ import type {
   MatchParticipantStats,
   MatchSummary,
   MatchSummaryPlayer,
+  MatchSummaryRoster,
 } from '../../src/types/match.types';
 
 export const MATCH_PLAYED_AT = new Date('2026-07-14T08:00:00.000Z');
@@ -32,6 +33,19 @@ export function makeMatchParticipantStats(
     weaponsAcquired: 0,
     winPlace: 50,
     ...overrides,
+  };
+}
+
+export function makeMatchSummaryRoster(
+  input: Omit<MatchSummaryRoster, 'won' | 'monitoredAccountIds'> & {
+    won?: boolean;
+    monitoredAccountIds?: string[];
+  }
+): MatchSummaryRoster {
+  return {
+    ...input,
+    won: input.won ?? input.teamRank === 1,
+    monitoredAccountIds: input.monitoredAccountIds ?? input.players.map((player) => player.pubgId),
   };
 }
 

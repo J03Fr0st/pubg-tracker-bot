@@ -1,0 +1,56 @@
+[
+  {
+    "name": "add",
+    "description": "Add a PUBG player to monitor",
+    "options": [
+      {
+        "name": "playername",
+        "description": "The PUBG player name to monitor",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "remove",
+    "description": "Remove a PUBG player from monitoring",
+    "options": [
+      {
+        "name": "playername",
+        "description": "The PUBG player name to stop monitoring",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "list",
+    "description": "List all monitored PUBG players",
+    "options": []
+  },
+  {
+    "name": "removelastmatch",
+    "description": "Remove the last processed match from tracking",
+    "options": []
+  },
+  {
+    "name": "removematch",
+    "description": "Remove a specific processed match by matchId",
+    "options": [
+      {
+        "name": "matchid",
+        "description": "The matchId of the match to remove",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "processmatch",
+    "description": "Process and display a specific match by matchId",
+    "options": [
+      {
+        "name": "matchid",
+        "description": "The matchId of the match to process",
+        "required": true
+      }
+    ]
+  }
+]

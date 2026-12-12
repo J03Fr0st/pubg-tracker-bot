@@ -238,6 +238,8 @@ npm run test:watch
 npm run check:all
 ```
 
+The PostgreSQL integration suite writes records to a dedicated test database. Set `TEST_DATABASE_URL` to its connection string and apply migrations to that database first. The suite is reported as skipped locally when this variable is absent. CI requires it.
+
 ### Testing Guidelines
 - **Unit Tests**: Follow Arrange-Act-Assert convention
 - **Integration Tests**: Use Given-When-Then approach

@@ -1,6 +1,8 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  testMatch: ['**/*.integration.test.ts'],
+  roots: ['<rootDir>/test'],
+  modulePathIgnorePatterns: ['<rootDir>/.worktrees'],
+  testMatch: ['**/test/integration/**/*.integration.test.ts'],
   setupFiles: ['dotenv/config'],
 };
