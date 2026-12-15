@@ -65,15 +65,6 @@ export interface AppConfig {
     healthFilePath: string;
     shutdownTimeoutMs: number;
   };
-
-  // LLM coaching configuration
-  llm: {
-    coachingEnabled: boolean;
-    provider: 'openrouter';
-    openRouterApiKey?: string;
-    openRouterModel?: string;
-    timeoutMs: number;
-  };
 }
 
 /**
@@ -103,15 +94,6 @@ function getNumericEnv(env: NodeJS.ProcessEnv, name: string, defaultValue: numbe
   }
 
   return numericValue;
-}
-
-function getBooleanEnv(env: NodeJS.ProcessEnv, name: string, defaultValue: boolean): boolean {
-  const value = env[name];
-  if (!value) {
-    return defaultValue;
-  }
-
-  return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());
 }
 
 function getStringListEnv(env: NodeJS.ProcessEnv, name: string): string[] {
@@ -158,13 +140,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       healthFilePath: env.HEALTH_FILE_PATH?.trim() || DEFAULT_HEALTH_FILE_PATH,
       shutdownTimeoutMs: getNumericEnv(env, 'SHUTDOWN_TIMEOUT_MS', 15000),
     },
-    llm: {
-      coachingEnabled: getBooleanEnv(env, 'LLM_COACHING_ENABLED', false),
-      provider: 'openrouter',
-      openRouterApiKey: env.OPENROUTER_API_KEY,
-      openRouterModel: env.OPENROUTER_MODEL,
-      timeoutMs: getNumericEnv(env, 'LLM_TIMEOUT_MS', 8000),
-    },
   });
 }
 
@@ -207,16 +182,6 @@ export function validateConfig(configValue: AppConfig): AppConfig {
 
   if (configValue.monitoring.shutdownTimeoutMs <= 0) {
     throw new Error('Shutdown timeout must be greater than 0');
-  }
-
-  if (configValue.llm.coachingEnabled && !configValue.llm.openRouterApiKey) {
-    warn(
-      'LLM coaching is enabled but OPENROUTER_API_KEY is missing; coaching will use template narration'
-    );
-  }
-
-  if (configValue.llm.timeoutMs <= 0) {
-    throw new Error('LLM timeout must be greater than 0');
   }
 
   success('Configuration validated successfully');

@@ -1,5 +1,4 @@
 import type { MatchAnalysis } from './analytics-results.types';
-import type { CoachingNarration } from './coaching.types';
 import type { LobbyDifficultyResult, OpponentDifficultyResult } from '../utils/match-difficulty.util';
 
 export interface MatchParticipantStats {
@@ -87,5 +86,4 @@ export interface AnalyzedMatch {
   opponentDifficulty?: OpponentDifficultyResult;
   lobbyDifficulty?: LobbyDifficultyResult;
   seasonStats?: Map<string, { kd: number; adr: number }>;
-  coachingNarration?: CoachingNarration;
 }

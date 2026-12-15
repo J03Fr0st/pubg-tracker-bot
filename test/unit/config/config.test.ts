@@ -10,8 +10,6 @@ const validEnv: NodeJS.ProcessEnv = {
   CHECK_INTERVAL_MS: '90000',
   MAX_MATCHES_TO_PROCESS: '3',
   SHUTDOWN_TIMEOUT_MS: '15000',
-  LLM_COACHING_ENABLED: 'false',
-  LLM_TIMEOUT_MS: '8000',
 };
 
 function envWith(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -43,7 +41,6 @@ describe('configuration', () => {
         healthFilePath: DEFAULT_HEALTH_FILE_PATH,
         shutdownTimeoutMs: 15000,
       },
-      llm: { coachingEnabled: false, provider: 'openrouter', timeoutMs: 8000 },
     });
   });
 
@@ -98,7 +95,6 @@ describe('configuration', () => {
   it.each([
     ['MAX_MATCHES_TO_PROCESS', '-1', 'Max matches to process must be greater than 0'],
     ['SHUTDOWN_TIMEOUT_MS', '0', 'Shutdown timeout must be greater than 0'],
-    ['LLM_TIMEOUT_MS', '0', 'LLM timeout must be greater than 0'],
   ])('rejects a non-positive %s value', (name, value, message) => {
     expect(() => loadConfig(envWith({ [name]: value }))).toThrow(message);
   });
@@ -107,7 +103,6 @@ describe('configuration', () => {
     ['CHECK_INTERVAL_MS', { monitoring: { checkIntervalMs: 90000 } }, 90000],
     ['MAX_MATCHES_TO_PROCESS', { monitoring: { maxMatchesToProcess: 3 } }, 3],
     ['SHUTDOWN_TIMEOUT_MS', { monitoring: { shutdownTimeoutMs: 15000 } }, 15000],
-    ['LLM_TIMEOUT_MS', { llm: { timeoutMs: 8000 } }, 8000],
   ])('uses the numeric default when %s is invalid', (name, expectedConfig, expectedDefault) => {
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
@@ -118,24 +113,7 @@ describe('configuration', () => {
       `Environment variable ${name} is not a valid number, using default: ${expectedDefault}`
     );
   });
-
-  it.each([
-    ['1', true],
-    ['true', true],
-    ['YES', true],
-    ['On', true],
-    ['0', false],
-    ['false', false],
-    ['no', false],
-    ['off', false],
-  ])('parses LLM_COACHING_ENABLED=%s as %s', (value, expected) => {
-    expect(
-      loadConfig(envWith({ LLM_COACHING_ENABLED: value, OPENROUTER_API_KEY: 'openrouter-key' })).llm
-        .coachingEnabled
-    ).toBe(expected);
-  });
-
-  it('uses numeric and boolean defaults when optional values are missing', () => {
+  it('uses numeric defaults when optional values are missing', () => {
     const config = loadConfig(
       envWith({
         CHECK_INTERVAL_MS: undefined,
@@ -145,8 +123,6 @@ describe('configuration', () => {
         DISCORD_GUILD_ID: undefined,
         DISCORD_ADMIN_ROLE_IDS: undefined,
         PUBG_SHARD: undefined,
-        LLM_COACHING_ENABLED: undefined,
-        LLM_TIMEOUT_MS: undefined,
       })
     );
 
@@ -159,7 +135,6 @@ describe('configuration', () => {
     expect(config.discord.guildId).toBeUndefined();
     expect(config.discord.adminRoleIds).toEqual([]);
     expect(config.pubg).toEqual({ apiKey: 'pubg-key', shard: 'steam' });
-    expect(config.llm).toMatchObject({ coachingEnabled: false, timeoutMs: 8000 });
   });
 
   it('warns when the check interval is very low', () => {

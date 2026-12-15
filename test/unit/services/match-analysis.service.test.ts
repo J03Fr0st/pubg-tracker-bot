@@ -1,7 +1,6 @@
 import { PubgClient, type TelemetryEvent } from '@j03fr0st/pubg-ts';
 import { SeasonCacheRepository } from '../../../src/data/repositories/season-cache.repository';
 import { TelemetryRepository } from '../../../src/data/repositories/telemetry.repository';
-import { CoachingPipelineService } from '../../../src/services/coaching-pipeline.service';
 import {
   type MatchAnalysisDependencies,
   MatchAnalysisService,
@@ -29,10 +28,6 @@ function createDependencies(): MatchAnalysisDependencies {
       'steam',
       new SeasonCacheRepository(prisma)
     ),
-    coachingPipeline: new CoachingPipelineService({
-      analyze: () => [],
-      narrate: async () => ({ sections: [] }),
-    }),
   };
 }
 
@@ -83,7 +78,6 @@ describe('MatchAnalysisService', () => {
     const downloadTelemetry = jest.spyOn(deps.pubgClient.matches, 'getTelemetry');
     const processTelemetry = jest.spyOn(deps.telemetryProcessor, 'processMatchTelemetry');
     const getSeasonStats = jest.spyOn(deps.playerStatsService, 'getSeasonStats');
-    const runCoaching = jest.spyOn(deps.coachingPipeline, 'run');
     const debugSpy = jest.spyOn(logger, 'debug').mockImplementation();
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
@@ -110,7 +104,6 @@ describe('MatchAnalysisService', () => {
     expect(downloadTelemetry).not.toHaveBeenCalled();
     expect(processTelemetry).not.toHaveBeenCalled();
     expect(getSeasonStats).not.toHaveBeenCalled();
-    expect(runCoaching).not.toHaveBeenCalled();
   });
 
   it('reuses a v2 cache hit with full player coverage without PUBG download or reprocessing', async () => {
@@ -131,14 +124,6 @@ describe('MatchAnalysisService', () => {
     const downloadTelemetry = jest.spyOn(deps.pubgClient.matches, 'getTelemetry');
     const processTelemetry = jest.spyOn(deps.telemetryProcessor, 'processMatchTelemetry');
     jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    const coachingNarration = {
-      sections: [{ playerName: 'Alpha', lines: ['Hold high ground before rotating.'] }],
-    };
-    const runCoaching = jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({
-      kind: 'ok',
-      insights: [],
-      narration: coachingNarration,
-    });
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
       matchId: 'cached-v2-match',
@@ -159,15 +144,9 @@ describe('MatchAnalysisService', () => {
     const result = await service.analyze(summary);
 
     expect(result.matchAnalysis).toBe(cachedAnalysis);
-    expect(result.coachingNarration).toEqual(coachingNarration);
     expect(downloadTelemetry).not.toHaveBeenCalled();
     expect(processTelemetry).not.toHaveBeenCalled();
     expect(saveTelemetry).not.toHaveBeenCalled();
-    expect(runCoaching).toHaveBeenCalledWith(
-      cachedAnalysis,
-      [{ name: 'Alpha', accountId: 'account.alpha' }],
-      rawEvents
-    );
   });
 
   it('recomputes only missing players from cached rawEvents on a partial v2 cache hit and merges results', async () => {
@@ -198,7 +177,6 @@ describe('MatchAnalysisService', () => {
       .spyOn(deps.telemetryProcessor, 'processMatchTelemetry')
       .mockResolvedValue(incrementalAnalysis);
     jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({ kind: 'empty' });
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
       matchId: 'partial-hit-match',
@@ -253,7 +231,6 @@ describe('MatchAnalysisService', () => {
       .spyOn(deps.telemetryProcessor, 'processMatchTelemetry')
       .mockResolvedValue(upgradedAnalysis);
     jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({ kind: 'empty' });
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
       matchId: 'legacy-v1-match',
@@ -297,7 +274,6 @@ describe('MatchAnalysisService', () => {
       .spyOn(deps.telemetryProcessor, 'processMatchTelemetry')
       .mockResolvedValue(computedAnalysis);
     jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({ kind: 'empty' });
     const warnSpy = jest.spyOn(logger, 'warn').mockImplementation();
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
@@ -349,7 +325,6 @@ describe('MatchAnalysisService', () => {
       .spyOn(deps.telemetryProcessor, 'processMatchTelemetry')
       .mockResolvedValue(computedAnalysis);
     jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({ kind: 'empty' });
     const warnSpy = jest.spyOn(logger, 'warn').mockImplementation();
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
@@ -398,7 +373,6 @@ describe('MatchAnalysisService', () => {
       .spyOn(deps.telemetryProcessor, 'processMatchTelemetry')
       .mockResolvedValue(computedAnalysis);
     jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({ kind: 'empty' });
     jest.spyOn(logger, 'debug').mockImplementation();
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
@@ -415,61 +389,6 @@ describe('MatchAnalysisService', () => {
     expect(downloadTelemetry).toHaveBeenCalledWith('miss-match');
     expect(saveTelemetry).toHaveBeenCalledWith(rawEvents, computedAnalysis);
     expect(result.matchAnalysis).toBe(computedAnalysis);
-  });
-
-  it('passes only monitored players to coachingPipeline, excluding unmonitored teammates', async () => {
-    const deps = createDependencies();
-    const rawEvents: TelemetryEvent[] = [];
-    const cachedAnalysis = createMatchAnalysis('monitored-coaching-match', [
-      ['account.monitored', createPlayerAnalysis('MonitoredPlayer', 'account.monitored')],
-      ['account.teammate', createPlayerAnalysis('RandomTeammate', 'account.teammate')],
-    ]);
-    jest.spyOn(deps.telemetryRepository, 'getTelemetry').mockResolvedValue({
-      kind: 'hit',
-      matchAnalysis: cachedAnalysis,
-      rawEvents,
-      analysisVersion: CURRENT_TELEMETRY_ANALYSIS_VERSION,
-    });
-    jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    const runCoaching = jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({
-      kind: 'ok',
-      insights: [],
-      narration: {
-        sections: [{ playerName: 'MonitoredPlayer', lines: ['Smoke before reviving.'] }],
-      },
-    });
-    const service = new MatchAnalysisService(deps);
-    const summary = makeMatchSummary({
-      matchId: 'monitored-coaching-match',
-      mapName: 'Baltic_Main',
-      gameMode: 'squad',
-      telemetryUrl: 'https://telemetry.example/monitored-coaching-match',
-      players: [
-        {
-          name: 'MonitoredPlayer',
-          pubgId: 'account.monitored',
-          stats: makeMatchParticipantStats(),
-        },
-        {
-          name: 'RandomTeammate',
-          pubgId: 'account.teammate',
-          stats: makeMatchParticipantStats(),
-        },
-      ],
-      monitoredAccountIds: ['account.monitored'],
-      lobbyPlayers: [],
-    });
-
-    const result = await service.analyze(summary);
-
-    expect(runCoaching).toHaveBeenCalledWith(
-      cachedAnalysis,
-      [{ name: 'MonitoredPlayer', accountId: 'account.monitored' }],
-      rawEvents
-    );
-    expect(result.coachingNarration?.sections).toEqual([
-      { playerName: 'MonitoredPlayer', lines: ['Smoke before reviving.'] },
-    ]);
   });
 
   it('computes opponent and lobby difficulty and degrades gracefully on season stats errors', async () => {
@@ -509,7 +428,6 @@ describe('MatchAnalysisService', () => {
         ])
       )
       .mockResolvedValueOnce(new Map([['account.tracked', { kd: 2, adr: 300 }]]));
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({ kind: 'empty' });
     const service = new MatchAnalysisService(deps);
     const trackedPlayer = {
       name: 'TrackedPlayer',
@@ -578,7 +496,6 @@ describe('MatchAnalysisService', () => {
     jest
       .spyOn(deps.playerStatsService, 'getSeasonStats')
       .mockRejectedValue(new Error('PUBG stats rate limited'));
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({ kind: 'empty' });
     const warnSpy = jest.spyOn(logger, 'warn').mockImplementation();
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
@@ -605,57 +522,12 @@ describe('MatchAnalysisService', () => {
     );
   });
 
-  it('omits coaching narration when coaching pipeline fails without losing match analysis', async () => {
-    const deps = createDependencies();
-    const matchAnalysis = createMatchAnalysis('coaching-failed-match', [
-      ['account.coached', createPlayerAnalysis('CoachedPlayer', 'account.coached')],
-    ]);
-    jest.spyOn(deps.telemetryRepository, 'getTelemetry').mockResolvedValue({
-      kind: 'hit',
-      matchAnalysis,
-      rawEvents: [],
-      analysisVersion: CURRENT_TELEMETRY_ANALYSIS_VERSION,
-    });
-    jest.spyOn(deps.playerStatsService, 'getSeasonStats').mockResolvedValue(new Map());
-    jest.spyOn(deps.coachingPipeline, 'run').mockResolvedValue({
-      kind: 'failed',
-      stage: 'narrate',
-      reason: 'provider timeout',
-    });
-    const errorSpy = jest.spyOn(logger, 'error').mockImplementation();
-    const service = new MatchAnalysisService(deps);
-    const summary = makeMatchSummary({
-      matchId: 'coaching-failed-match',
-      mapName: 'Baltic_Main',
-      gameMode: 'squad',
-      telemetryUrl: 'https://telemetry.example/coaching-failed-match',
-      players: [
-        { name: 'CoachedPlayer', pubgId: 'account.coached', stats: makeMatchParticipantStats() },
-      ],
-      lobbyPlayers: [],
-    });
-
-    const result = await service.analyze(summary);
-
-    expect(result.matchAnalysis).toBe(matchAnalysis);
-    expect(result.coachingNarration).toBeUndefined();
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        matchId: 'coaching-failed-match',
-        stage: 'narrate',
-        reason: 'provider timeout',
-      })
-    );
-  });
-
   it('degrades gracefully to basic summary when telemetry download fails', async () => {
     const deps = createDependencies();
     jest.spyOn(deps.telemetryRepository, 'getTelemetry').mockResolvedValue({ kind: 'miss' });
     jest
       .spyOn(deps.pubgClient.matches, 'getTelemetry')
       .mockRejectedValue(new Error('telemetry CDN 503'));
-    const runCoaching = jest.spyOn(deps.coachingPipeline, 'run');
     const errorSpy = jest.spyOn(logger, 'error').mockImplementation();
     const service = new MatchAnalysisService(deps);
     const summary = makeMatchSummary({
@@ -671,7 +543,6 @@ describe('MatchAnalysisService', () => {
     const result = await service.analyze(summary);
 
     expect(result).toEqual({ summary });
-    expect(runCoaching).not.toHaveBeenCalled();
     expect(errorSpy).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
