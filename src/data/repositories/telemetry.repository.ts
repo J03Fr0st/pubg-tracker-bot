@@ -1,3 +1,5 @@
+import { promisify } from 'node:util';
+import { gunzip, gzip } from 'node:zlib';
 import type { TelemetryEvent } from '@j03fr0st/pubg-ts';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/client';
 import type { KillChain, MatchAnalysis, PlayerAnalysis } from '../../types/analytics-results.types';
@@ -5,6 +7,34 @@ import {
   CURRENT_TELEMETRY_ANALYSIS_VERSION,
   type TelemetryCacheReadResult,
 } from '../../types/telemetry-cache.types';
+
+const compress = promisify(gzip);
+const decompress = promisify(gunzip);
+const EVENTS_PER_CHUNK = 512;
+const RAW_ENCODING = 'gzip-json-v1';
+
+// Serialize one batch at a time so Prisma never receives the full event tree.
+async function packEvents(events: TelemetryEvent[]) {
+  const chunks: string[] = [];
+  for (let i = 0; i < events.length; i += EVENTS_PER_CHUNK) {
+    const json = JSON.stringify(events.slice(i, i + EVENTS_PER_CHUNK));
+    chunks.push((await compress(json)).toString('base64'));
+  }
+  return { encoding: RAW_ENCODING, chunks };
+}
+
+async function unpackEvents(chunks: unknown): Promise<unknown[]> {
+  if (!Array.isArray(chunks)) throw new Error('Missing chunks');
+  const events: unknown[] = [];
+  for (const chunk of chunks) {
+    if (typeof chunk !== 'string') throw new Error('Invalid chunk');
+    const json = await decompress(Buffer.from(chunk, 'base64'));
+    const batch: unknown = JSON.parse(json.toString('utf8'));
+    if (!Array.isArray(batch)) throw new Error('Invalid event batch');
+    for (const event of batch) events.push(event);
+  }
+  return events;
+}
 
 interface StoredTelemetryAnalysis {
   version: number;
@@ -125,17 +155,15 @@ export class TelemetryRepository {
       players,
     };
 
+    const data = {
+      rawEvents: await packEvents(rawEvents),
+      playerAnalyses: stored as unknown as Prisma.InputJsonValue,
+    };
     await this.prisma.matchTelemetry.upsert({
       where: { matchId: matchAnalysis.matchId },
-      update: {
-        rawEvents: rawEvents as unknown as Prisma.InputJsonValue,
-        playerAnalyses: stored as unknown as Prisma.InputJsonValue,
-      },
-      create: {
-        matchId: matchAnalysis.matchId,
-        rawEvents: rawEvents as unknown as Prisma.InputJsonValue,
-        playerAnalyses: stored as unknown as Prisma.InputJsonValue,
-      },
+      update: data,
+      create: { matchId: matchAnalysis.matchId, ...data },
+      select: { matchId: true },
     });
   }
 
@@ -145,14 +173,23 @@ export class TelemetryRepository {
       select: { rawEvents: true, playerAnalyses: true },
     });
     if (!row) return { kind: 'miss' };
-    if (!Array.isArray(row.rawEvents)) {
+    // Older rows store a plain JSON array.
+    let decoded: unknown = row.rawEvents;
+    if (isRecord(decoded) && decoded.encoding === RAW_ENCODING) {
+      try {
+        decoded = await unpackEvents(decoded.chunks);
+      } catch {
+        return { kind: 'corrupt', reason: 'Invalid compressed telemetry' };
+      }
+    }
+    if (!Array.isArray(decoded)) {
       return { kind: 'corrupt', reason: 'rawEvents must be an array' };
     }
-    if (!row.rawEvents.every((event) => isRecord(event) && typeof event._T === 'string')) {
+    if (!decoded.every((event) => isRecord(event) && typeof event._T === 'string')) {
       return { kind: 'corrupt', reason: 'rawEvents entries must contain a string _T' };
     }
 
-    const rawEvents = row.rawEvents as unknown as TelemetryEvent[];
+    const rawEvents = decoded as TelemetryEvent[];
     if (!isRecord(row.playerAnalyses)) {
       return { kind: 'raw_only', rawEvents, reason: 'playerAnalyses must be an object' };
     }

@@ -248,6 +248,10 @@ The PostgreSQL integration suite writes records to a dedicated test database. Se
 
 ## 📈 Analysis Output Examples
 
+### Telemetry cache
+
+The bot stores raw events as gzip-compressed JSON batches in PostgreSQL. Existing uncompressed arrays remain readable. No database migration is required. Older bot versions cannot read the compressed format and may need to download telemetry again after a rollback.
+
 ### Match Summary Response
 When a new match is detected, the bot automatically sends detailed analysis including:
 
