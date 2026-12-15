@@ -164,9 +164,14 @@ export class MatchPresentationService {
     }
 
     let description = mainDescriptionLines.join('\n');
-    if (specialEvents.length) {
-      const lines = specialEvents.map((event) => {
-        const time = this.formatMatchTime(event._D!, playedAt);
+    const validSpecialEvents = specialEvents
+      .filter((event): event is SpecialEvent & { _D: string } => {
+        return typeof event._D === 'string' && Number.isFinite(Date.parse(event._D));
+      })
+      .sort((left, right) => Date.parse(left._D) - Date.parse(right._D));
+    if (validSpecialEvents.length) {
+      const lines = validSpecialEvents.map((event) => {
+        const time = this.formatMatchTime(event._D, playedAt);
         const name = this.sanitizePlayerNameForDiscord(specialEventActor(event)?.name ?? '');
         return `\`${time}\` **${name}** ${this.formatSpecialEvent(event, mapName)}`;
       });
@@ -343,6 +348,7 @@ export class MatchPresentationService {
       includedLines.push(eventLine);
     }
 
+    if (includedLines.length === 1) return '';
     if (includedLines.length <= eventLines.length) {
       includedLines.push('…');
     }
@@ -519,7 +525,7 @@ export class MatchPresentationService {
       const { character } = event as LogItemPickupFromCarepackage;
       return `📦 Looted care package${this.formatPlace(character, mapName)}`;
     }
-    const keyName = event.item?.itemId.includes('KeyCard') ? 'key card' : 'secret room key';
+    const keyName = event.item?.itemId?.includes('KeyCard') ? 'key card' : 'secret room key';
     return `🗝️ Used ${keyName}${this.formatPlace(event.character, mapName)}`;
   }
 
@@ -617,8 +623,9 @@ export class MatchPresentationService {
   }
 
   private formatMatchTime(eventTime: string, matchStart: Date): string {
-    const relativeSeconds = Math.round(
-      (new Date(eventTime).getTime() - matchStart.getTime()) / 1000
+    const relativeSeconds = Math.max(
+      0,
+      Math.round((new Date(eventTime).getTime() - matchStart.getTime()) / 1000)
     );
     const minutes = Math.floor(relativeSeconds / 60);
     const seconds = relativeSeconds % 60;
@@ -627,10 +634,11 @@ export class MatchPresentationService {
 
   private sanitizePlayerNameForDiscord(playerName: string): string {
     if (!playerName) return 'Unknown Player';
-    return playerName
+    const sanitized = playerName
       .replace(/[[\]()]/g, '')
       .replace(/[*~`|]/g, '\\$&')
       .trim();
+    return sanitized || 'Unknown Player';
   }
 
   private formatOpponentDifficulty(difficulty: OpponentDifficultyResult): string {

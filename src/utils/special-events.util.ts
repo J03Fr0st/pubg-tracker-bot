@@ -37,7 +37,7 @@ export function collectSpecialEvents(telemetryData: TelemetryEvent[]): SpecialEv
   const cratesByPlayer = new Map<string, LootedCrate[]>();
   return specialEvents.filter((event) => {
     const actor = specialEventActor(event);
-    const player = actor?.accountId || actor?.name;
+    const player = actor?.accountId || actor?.name?.trim().toLowerCase();
     if (!player) return false;
     if (event._T !== 'LogItemPickupFromCarepackage') return true;
 

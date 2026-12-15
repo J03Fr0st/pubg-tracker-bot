@@ -493,4 +493,70 @@ describe('MatchPresentationService special events', () => {
       ].join('\n')
     );
   });
+
+  it('skips invalid timestamps, sorts lobby events, clamps pre-match times and guards empty names/itemIds', () => {
+    const service = new MatchPresentationService();
+    const at = (seconds: number) =>
+      new Date(MATCH_PLAYED_AT.getTime() + seconds * 1000).toISOString();
+    const summary = makeMatchSummary({
+      matchId: 'edge-special',
+      mapName: 'Baltic_Main',
+      gameMode: 'squad',
+      players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
+    });
+    const matchAnalysis = createMatchAnalysis('edge-special', []);
+    matchAnalysis.lobbySpecialEvents = [
+      { _T: 'LogPlayerUseFlareGun', _D: undefined, attacker: { name: 'MissingTime' } },
+      { _T: 'LogPlayerUseFlareGun', _D: 'not-a-date', attacker: { name: 'BadTime' } },
+      { _T: 'LogItemUse', _D: at(90), character: { name: '[]', zone: ['pochinki'] }, item: {} },
+      { _T: 'LogPlayerUseFlareGun', _D: at(-5), attacker: { name: 'Early', zone: ['mylta'] } },
+    ] as unknown as PlayerAnalysis['specialEvents'];
+
+    const description = service.createEmbeds({ summary, matchAnalysis })[0].data.description ?? '';
+
+    expect(description.split('**SPECIAL EVENT TIMELINE**\n')[1]).toBe(
+      [
+        '`00:00` **Early** 🚨 Fired flare gun @ Mylta',
+        '`01:30` **Unknown Player** 🗝️ Used secret room key @ Pochinki',
+      ].join('\n')
+    );
+  });
+
+  it('omits the lobby timeline instead of exceeding 4096 chars when no event line fits the budget', () => {
+    const service = new MatchPresentationService();
+    const at = (seconds: number) =>
+      new Date(MATCH_PLAYED_AT.getTime() + seconds * 1000).toISOString();
+    const heading = '**SPECIAL EVENT TIMELINE**';
+    const probeSummary = makeMatchSummary({
+      matchId: 'tight-budget',
+      mapName: 'M',
+      gameMode: 'squad',
+      players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
+    });
+    const probeLength = service.createEmbeds({ summary: probeSummary })[0].data.description!.length;
+    // Pad mapName so remaining budget equals heading.length exactly (where appending "\n…" would exceed 4096).
+    const targetBaseLength = 4096 - 2 - heading.length;
+    const summary = makeMatchSummary({
+      matchId: 'tight-budget',
+      mapName: 'M'.repeat(1 + (targetBaseLength - probeLength)),
+      gameMode: 'squad',
+      players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
+    });
+    const baseDescription = service.createEmbeds({ summary })[0].data.description ?? '';
+    expect(4096 - baseDescription.length - 2).toBe(heading.length);
+
+    const matchAnalysis = createMatchAnalysis('tight-budget', []);
+    matchAnalysis.lobbySpecialEvents = [
+      {
+        _T: 'LogPlayerUseFlareGun',
+        _D: at(60),
+        attacker: { name: 'Bravo', zone: ['pochinki'] },
+      },
+    ] as unknown as PlayerAnalysis['specialEvents'];
+
+    const description = service.createEmbeds({ summary, matchAnalysis })[0].data.description ?? '';
+
+    expect(description.length).toBeLessThanOrEqual(4096);
+    expect(description).not.toContain(heading);
+  });
 });

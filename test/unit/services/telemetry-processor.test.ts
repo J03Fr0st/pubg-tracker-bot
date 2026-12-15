@@ -816,5 +816,34 @@ describe('TelemetryProcessorService', () => {
         'LogPlayerUseFlareGun',
       ]);
     });
+
+    it('normalizes name-only actors for deduplication and ignores whitespace-only names', async () => {
+      const events = [
+        {
+          _T: 'LogPlayerUseFlareGun',
+          _D: '2024-01-01T10:01:00.000Z',
+          attacker: { name: '   ' },
+        },
+        {
+          _T: 'LogItemPickupFromCarepackage',
+          _D: '2024-01-01T10:02:00.000Z',
+          character: { name: 'Looter', location: { x: 10000, y: 20000, z: 0 } },
+          carePackageUniqueId: 9,
+        },
+        {
+          _T: 'LogItemPickupFromCarepackage',
+          _D: '2024-01-01T10:02:01.000Z',
+          character: { name: '  looter  ', location: { x: 10000, y: 20000, z: 0 } },
+          carePackageUniqueId: 9,
+        },
+      ] as unknown as TelemetryEvent[];
+
+      const result = await telemetryProcessor.processMatchTelemetry(events, 'name-norm', start, [
+        'Looter',
+      ]);
+
+      expect(result.lobbySpecialEvents).toEqual([events[1]]);
+      expect(result.playerAnalyses.get('Looter')?.specialEvents).toEqual([events[1]]);
+    });
   });
 });

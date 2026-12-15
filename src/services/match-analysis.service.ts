@@ -130,7 +130,10 @@ export class MatchAnalysisService {
           const merged: MatchAnalysis = {
             matchId: cached.matchAnalysis.matchId,
             playerAnalyses: mergedAnalyses,
-            lobbySpecialEvents: incremental.lobbySpecialEvents,
+            lobbySpecialEvents:
+              incremental.lobbySpecialEvents ??
+              cached.matchAnalysis.lobbySpecialEvents ??
+              collectSpecialEvents(cached.rawEvents),
             processingTimeMs: cached.matchAnalysis.processingTimeMs + incremental.processingTimeMs,
             totalEventsProcessed: Math.max(
               cached.matchAnalysis.totalEventsProcessed,
