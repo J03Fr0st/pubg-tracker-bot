@@ -47,6 +47,7 @@ function createPlayerAnalysis(playerName: string, accountId: string): PlayerAnal
     reviveEvents: [],
     deathEvents: [],
     knockedDownEvents: [],
+    specialEvents: [],
     weaponStats: [],
     killChains: [],
     calculatedAssists: [],

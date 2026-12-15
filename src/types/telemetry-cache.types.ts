@@ -1,7 +1,7 @@
 import type { TelemetryEvent } from '@j03fr0st/pubg-ts';
 import type { MatchAnalysis } from './analytics-results.types';
 
-export const CURRENT_TELEMETRY_ANALYSIS_VERSION = 2;
+export const CURRENT_TELEMETRY_ANALYSIS_VERSION = 3;
 
 export interface TelemetryCacheHit {
   kind: 'hit';

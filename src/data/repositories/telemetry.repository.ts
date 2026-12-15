@@ -89,7 +89,12 @@ function hydratePlayer(value: unknown): PlayerAnalysis | string {
     killChains.push({ ...rawChain, startTime } as unknown as KillChain);
   }
 
-  return { ...value, matchStartTime, killChains } as unknown as PlayerAnalysis;
+  if (value.specialEvents !== undefined && !Array.isArray(value.specialEvents)) {
+    return 'specialEvents must be an array';
+  }
+  const specialEvents = value.specialEvents ?? [];
+
+  return { ...value, matchStartTime, killChains, specialEvents } as unknown as PlayerAnalysis;
 }
 
 export class TelemetryRepository {
@@ -154,14 +159,18 @@ export class TelemetryRepository {
 
     const stored = row.playerAnalyses;
     const version = typeof stored.version === 'number' ? stored.version : undefined;
-    if (version !== undefined && version !== 1 && version !== CURRENT_TELEMETRY_ANALYSIS_VERSION) {
+    const versioned =
+      Number.isInteger(version) &&
+      version !== undefined &&
+      version >= 1 &&
+      version <= CURRENT_TELEMETRY_ANALYSIS_VERSION;
+    if (version !== undefined && !versioned) {
       return {
         kind: 'raw_only',
         rawEvents,
         reason: `unsupported telemetry cache version ${String(version)}`,
       };
     }
-    const versioned = version === 1 || version === CURRENT_TELEMETRY_ANALYSIS_VERSION;
     const players = versioned ? stored.players : stored;
     if (!isRecord(players)) {
       return { kind: 'raw_only', rawEvents, reason: 'players must be an object' };

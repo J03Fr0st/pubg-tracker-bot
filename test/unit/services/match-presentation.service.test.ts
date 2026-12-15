@@ -30,6 +30,7 @@ function createPlayerAnalysis(
     reviveEvents: [],
     deathEvents: [],
     knockedDownEvents: [],
+    specialEvents: [],
     weaponStats: [],
     killChains: [],
     calculatedAssists: [],
@@ -487,5 +488,58 @@ describe('createEmbedBatches', () => {
 
     expect(oversized.length).toBeGreaterThan(MAX_EMBED_TEXT_PER_MESSAGE);
     expect(() => createEmbedBatches([oversized])).toThrow(/exceeds Discord's 6000-character/);
+  });
+});
+
+describe('MatchPresentationService special events', () => {
+  it('logs special events in the player timeline with the zone or map grid square', () => {
+    const service = new MatchPresentationService();
+    const at = (minute: number) =>
+      new Date(MATCH_PLAYED_AT.getTime() + minute * 60_000).toISOString();
+    const character = (zone: string[], x: number, y: number) => ({
+      name: 'SpecialPlayer',
+      accountId: 'account.special',
+      zone,
+      location: { x, y, z: 0 },
+    });
+    const playerAnalysis = createPlayerAnalysis('SpecialPlayer', 'account.special', {
+      specialEvents: [
+        {
+          _T: 'LogItemUse',
+          _D: at(2),
+          character: character(['pochinki'], 355111, 403822),
+          item: { itemId: 'Item_BTSecretRoom_Key_C' },
+        },
+        {
+          _T: 'LogItemPickupFromCarepackage',
+          _D: at(15),
+          character: character([], 148756, 354433),
+        },
+        { _T: 'LogPlayerUseFlareGun', _D: at(20), attacker: character([], 799999, 815000) },
+      ] as unknown as PlayerAnalysis['specialEvents'],
+    });
+    const analyzedMatch: AnalyzedMatch = {
+      summary: makeMatchSummary({
+        matchId: 'special-match',
+        mapName: 'Baltic_Main',
+        gameMode: 'squad',
+        players: [
+          { name: 'SpecialPlayer', pubgId: 'account.special', stats: makeMatchParticipantStats() },
+        ],
+        lobbyPlayers: [],
+      }),
+      matchAnalysis: createMatchAnalysis('special-match', [['account.special', playerAnalysis]]),
+    };
+
+    const description = service.createEmbeds(analyzedMatch)[1].data.description ?? '';
+
+    expect(description).toContain(
+      [
+        '**TIMELINE**',
+        '`02:00` 🗝️ Used secret room key @ Pochinki',
+        '`15:00` 📦 Looted care package @ grid B-L',
+        '`20:00` 🚨 Fired flare gun @ grid H-P',
+      ].join('\n')
+    );
   });
 });

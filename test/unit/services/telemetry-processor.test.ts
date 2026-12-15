@@ -710,4 +710,111 @@ describe('TelemetryProcessorService', () => {
       expect(analysis.killEvents).toHaveLength(0);
     });
   });
+
+  describe('special events', () => {
+    const looter = { name: 'Looter', accountId: 'account.looter' };
+    const start = new Date('2024-01-01T10:00:00Z');
+    const pickup = (seconds: number, x: number, carePackageUniqueId?: number) => ({
+      _T: 'LogItemPickupFromCarepackage',
+      _D: new Date(start.getTime() + seconds * 1000).toISOString(),
+      character: { ...looter, location: { x, y: 20000, z: 0 } },
+      carePackageUniqueId,
+    });
+
+    it('keeps the earliest valid pickup even after missing, malformed or out-of-order times', async () => {
+      const first = pickup(1, 10000, 7);
+      const events = [
+        { ...first, _D: undefined },
+        { ...first, _D: 'invalid' },
+        pickup(2, 10000, 7),
+        first,
+      ] as unknown as TelemetryEvent[];
+      const result = await telemetryProcessor.processMatchTelemetry(events, 'match', start, [
+        looter,
+      ]);
+      expect(result.playerAnalyses.get(looter.accountId)?.specialEvents).toEqual([first]);
+    });
+
+    it('groups nearby pickups without IDs but preserves distant, later and distinct crates', async () => {
+      const first = pickup(1, 10000);
+      const distant = pickup(3, 15000);
+      const later = pickup(60, 10000);
+      const crateA = pickup(90, 10000, 7);
+      const crateB = pickup(91, 10000, 8);
+      const events = [
+        first,
+        pickup(2, 10050),
+        distant,
+        later,
+        crateA,
+        crateB,
+        pickup(92, 10000),
+      ] as unknown as TelemetryEvent[];
+      const result = await telemetryProcessor.processMatchTelemetry(events, 'match', start, [
+        looter,
+      ]);
+      expect(result.playerAnalyses.get(looter.accountId)?.specialEvents).toEqual([
+        first,
+        distant,
+        later,
+        crateA,
+        crateB,
+      ]);
+    });
+
+    it('collects key uses, one entry per looted care package, and flare gun shots for the player', async () => {
+      const player = { name: 'Looter', accountId: 'account.looter' };
+      const other = { name: 'Other', accountId: 'account.other' };
+      const events = [
+        {
+          _T: 'LogItemUse',
+          _D: '2024-01-01T10:01:00.000Z',
+          character: player,
+          item: { itemId: 'Item_BTSecretRoom_Key_C' },
+        },
+        {
+          _T: 'LogItemUse',
+          _D: '2024-01-01T10:01:05.000Z',
+          character: player,
+          item: { itemId: 'Item_Heal_Bandage_C' },
+        },
+        {
+          _T: 'LogItemUse',
+          _D: '2024-01-01T10:01:10.000Z',
+          character: other,
+          item: { itemId: 'Item_Tiger_Key_C' },
+        },
+        {
+          _T: 'LogItemPickupFromCarepackage',
+          _D: '2024-01-01T10:10:00.000Z',
+          character: player,
+          carePackageUniqueId: 7,
+          item: { itemId: 'Item_Weapon_AWM_C' },
+        },
+        {
+          _T: 'LogItemPickupFromCarepackage',
+          _D: '2024-01-01T10:10:01.000Z',
+          character: player,
+          carePackageUniqueId: 7,
+          item: { itemId: 'Item_Ghillie_01_C' },
+        },
+        { _T: 'LogPlayerUseFlareGun', _D: '2024-01-01T10:12:00.000Z', attacker: player },
+        { _T: 'LogPlayerUseFlareGun', _D: '2024-01-01T10:12:30.000Z', attacker: other },
+      ] as unknown as TelemetryEvent[];
+
+      const result = await telemetryProcessor.processMatchTelemetry(
+        events,
+        'special-match',
+        new Date('2024-01-01T10:00:00.000Z'),
+        [player]
+      );
+
+      const specialEvents = result.playerAnalyses.get('account.looter')!.specialEvents;
+      expect(specialEvents.map((event) => event._T)).toEqual([
+        'LogItemUse',
+        'LogItemPickupFromCarepackage',
+        'LogPlayerUseFlareGun',
+      ]);
+    });
+  });
 });
