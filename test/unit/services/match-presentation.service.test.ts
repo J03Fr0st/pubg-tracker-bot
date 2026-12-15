@@ -127,7 +127,7 @@ describe('MatchPresentationService', () => {
     expect(mainEmbed.data.description).toContain('🏆 Placement: **N/A**');
   });
 
-  it('renders difficulty lines, kill chains, calculated assists, and coaching embeds', () => {
+  it('renders difficulty lines, kill chains, and calculated assists', () => {
     const service = new MatchPresentationService();
     const playerAnalysis = createPlayerAnalysis('AcePlayer', 'account.ace', {
       killChains: [
@@ -182,21 +182,12 @@ describe('MatchPresentationService', () => {
         label: 'Hard',
         opponentCount: 2,
       },
-      coachingNarration: {
-        sections: [
-          {
-            playerName: 'AcePlayer',
-            title: 'Decisive mistake',
-            lines: ['Smoke the ridge before crossing into phase 5.'],
-          },
-        ],
-      },
     };
 
     const embeds = service.createEmbeds(analyzedMatch);
     const mainDescription = embeds[0].data.description ?? '';
 
-    expect(embeds).toHaveLength(4);
+    expect(embeds).toHaveLength(3);
     expect(mainDescription).toContain(
       '🏟️ Lobby Difficulty: **Standard** (50/100, 2 players: 1 human, 1 bot)'
     );
@@ -213,99 +204,6 @@ describe('MatchPresentationService', () => {
 
     expect(embeds[2].data.title).toBe('Player: BasicTeammate');
     expect(embeds[2].data.description).not.toContain('⚔️ **COMBAT STATS**');
-
-    expect(embeds[3].data.title).toBe('Coaching: AcePlayer');
-    expect(embeds[3].data.description).not.toContain('**AcePlayer - Decisive mistake**');
-    expect(embeds[3].data.description).toContain('Smoke the ridge before crossing into phase 5.');
-  });
-
-  it('groups compact coaching sections into one embed per player', () => {
-    const coachingNarration: AnalyzedMatch['coachingNarration'] = {
-      sections: [
-        {
-          playerName: 'CachedPlayer',
-          title: 'Decisive mistake',
-          lines: [
-            '⚠️ **DECISIVE MISTAKE** · `23:43`',
-            '• You took 93 damage while dealing 0.',
-            '🎯 **DO THIS**',
-            'Reposition before exposing again.',
-          ],
-        },
-        {
-          playerName: 'CachedPlayer',
-          title: 'Pattern to fix',
-          lines: [
-            '⚠️ **PATTERN TO FIX** · `24:03`',
-            '• Armor broke.',
-            '🎯 **DO THIS**',
-            'Disengage.',
-          ],
-        },
-        {
-          playerName: 'Teammate',
-          title: 'Decisive mistake',
-          lines: [
-            '⚠️ **DECISIVE MISTAKE** · `11:35`',
-            '• Lost the trade.',
-            '🎯 **DO THIS**',
-            'Use cover.',
-          ],
-        },
-      ],
-    };
-    const service = new MatchPresentationService();
-    const summary = makeMatchSummary({
-      matchId: 'coaching-format',
-      mapName: 'Baltic_Main',
-      gameMode: 'squad',
-      telemetryUrl: 'https://telemetry.example/coaching-format',
-      players: [
-        {
-          name: 'CachedPlayer',
-          pubgId: 'account.cached',
-          stats: makeMatchParticipantStats(),
-        },
-      ],
-    });
-
-    const embeds = service.createEmbeds({ summary, coachingNarration });
-    const coachingEmbeds = embeds.filter((embed) => embed.data.title?.startsWith('Coaching:'));
-
-    expect(coachingEmbeds.map((embed) => embed.data.title)).toEqual([
-      'Coaching: CachedPlayer',
-      'Coaching: Teammate',
-    ]);
-    expect(coachingEmbeds[0].data.description).toContain('⚠️ **DECISIVE MISTAKE** · `23:43`');
-    expect(coachingEmbeds[0].data.description).toContain('\n\n⚠️ **PATTERN TO FIX** · `24:03`');
-    expect(coachingEmbeds[0].data.description).not.toContain('CachedPlayer - Decisive mistake');
-    expect(coachingEmbeds[1].data.description).toContain('• Lost the trade.');
-  });
-
-  it('keeps each coaching description within the Discord safety limit', () => {
-    const coachingNarration: AnalyzedMatch['coachingNarration'] = {
-      sections: [{ playerName: 'CachedPlayer', lines: ['x'.repeat(4000)] }],
-    };
-    const service = new MatchPresentationService();
-    const summary = makeMatchSummary({
-      matchId: 'long-coaching',
-      mapName: 'Baltic_Main',
-      gameMode: 'squad',
-      telemetryUrl: 'https://telemetry.example/long-coaching',
-      players: [
-        {
-          name: 'CachedPlayer',
-          pubgId: 'account.cached',
-          stats: makeMatchParticipantStats(),
-        },
-      ],
-    });
-
-    const embeds = service.createEmbeds({ summary, coachingNarration });
-    const coaching = embeds.find((embed) => embed.data.title === 'Coaching: CachedPlayer');
-
-    expect(coaching?.data.description).toHaveLength(3900);
-    expect(coaching?.data.description?.endsWith('...')).toBe(true);
   });
 
   it('looks up player analysis by pubgId even when the display name differs', () => {

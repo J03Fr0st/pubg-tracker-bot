@@ -9,44 +9,14 @@ import { PlayerRepository } from './data/repositories/player.repository';
 import { ProcessedMatchRepository } from './data/repositories/processed-match.repository';
 import { SeasonCacheRepository } from './data/repositories/season-cache.repository';
 import { TelemetryRepository } from './data/repositories/telemetry.repository';
-import { CoachingDetectorRegistryService } from './services/coaching-detector-registry.service';
-import {
-  CoachingCandidateRankerService,
-  CoachingNarrativeBuilderService,
-} from './services/coaching-insight-ranking.service';
-import { CoachingNarratorService } from './services/coaching-narrator.service';
-import { CoachingPipelineService } from './services/coaching-pipeline.service';
-import {
-  DamageConversionDetector,
-  FailedResetDetector,
-  MovementExposureDetector,
-  RecoveryDecisionDetector,
-  TeamSpacingDetector,
-} from './services/core-coaching-detectors.service';
 import { DiscordBotService } from './services/discord-bot.service';
-import { EncounterSegmenterService } from './services/encounter-segmenter.service';
 import { MatchAnalysisService } from './services/match-analysis.service';
-import {
-  ArmorDisadvantageDetector,
-  CarryContextDetector,
-  LifecycleAccuracyDetector,
-  RedeployContextDetector,
-  UtilityUsageDetector,
-  VehicleDecisionDetector,
-  ZoneRotationDetector,
-} from './services/match-context-coaching-detectors.service';
 import { MatchInterpreter } from './services/match-interpreter.service';
 import { MatchMonitorService } from './services/match-monitor.service';
 import { MatchPresentationService } from './services/match-presentation.service';
 import { MatchProcessingService } from './services/match-processing.service';
-import { OpenRouterCoachingLlmClient } from './services/openrouter-coaching-llm-client.service';
-import { PlayerStateProjectorService } from './services/player-state-projector.service';
 import { PlayerStatsService } from './services/player-stats.service';
-import { TelemetryContextEnricherService } from './services/telemetry-context-enricher.service';
 import { TelemetryProcessorService } from './services/telemetry-processor.service';
-import { TelemetryTimelineBuilderService } from './services/telemetry-timeline-builder.service';
-import { TimelineCoachingAnalyzerService } from './services/timeline-coaching-analyzer.service';
-import { TimelineCoachingShadowService } from './services/timeline-coaching-shadow.service';
 import { HealthStatusTracker } from './utils/health-status.util';
 
 export interface Application {
@@ -76,62 +46,12 @@ export function createApplication(config: AppConfig): Application {
     seasonCacheRepository
   );
   const telemetryProcessor = new TelemetryProcessorService();
-  const timelineBuilder = new TelemetryTimelineBuilderService();
-  const stateProjector = new PlayerStateProjectorService();
-  const encounterSegmenter = new EncounterSegmenterService();
-  const timelineShadow = new TimelineCoachingShadowService(
-    timelineBuilder,
-    stateProjector,
-    encounterSegmenter
-  );
-  const contextEnricher = new TelemetryContextEnricherService();
-  const detectorRegistry = new CoachingDetectorRegistryService([
-    new LifecycleAccuracyDetector(),
-    new FailedResetDetector(),
-    new TeamSpacingDetector(),
-    new DamageConversionDetector(),
-    new MovementExposureDetector(),
-    new RecoveryDecisionDetector(),
-    new ZoneRotationDetector(),
-    new ArmorDisadvantageDetector(),
-    new UtilityUsageDetector(),
-    new VehicleDecisionDetector(),
-    new CarryContextDetector(),
-    new RedeployContextDetector(),
-  ]);
-  const candidateRanker = new CoachingCandidateRankerService();
-  const narrativeBuilder = new CoachingNarrativeBuilderService();
-  const timelineAnalyzer = new TimelineCoachingAnalyzerService(
-    timelineShadow,
-    contextEnricher,
-    detectorRegistry,
-    candidateRanker,
-    narrativeBuilder
-  );
-  const llmClient =
-    config.llm.coachingEnabled && config.llm.openRouterApiKey && config.llm.openRouterModel
-      ? new OpenRouterCoachingLlmClient({
-          apiKey: config.llm.openRouterApiKey,
-          model: config.llm.openRouterModel,
-          timeoutMs: config.llm.timeoutMs,
-        })
-      : undefined;
-  const coachingNarrator = new CoachingNarratorService(llmClient, {
-    enabled: Boolean(llmClient),
-    maxLineLength: 240,
-  });
-  const coachingPipeline = new CoachingPipelineService({
-    analyze: (analysis, players, rawEvents) =>
-      timelineAnalyzer.analyze(analysis, players, rawEvents),
-    narrate: (insights) => coachingNarrator.narrate(insights),
-  });
   const matchInterpreter = new MatchInterpreter();
   const matchAnalysis = new MatchAnalysisService({
     pubgClient,
     telemetryRepository,
     telemetryProcessor,
     playerStatsService,
-    coachingPipeline,
   });
   const matchProcessing = new MatchProcessingService({
     pubgClient,

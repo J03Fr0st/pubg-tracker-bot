@@ -9,18 +9,14 @@ import { PlayerRepository } from '../../src/data/repositories/player.repository'
 import { ProcessedMatchRepository } from '../../src/data/repositories/processed-match.repository';
 import { SeasonCacheRepository } from '../../src/data/repositories/season-cache.repository';
 import { TelemetryRepository } from '../../src/data/repositories/telemetry.repository';
-import { CoachingNarratorService } from '../../src/services/coaching-narrator.service';
-import { CoachingPipelineService } from '../../src/services/coaching-pipeline.service';
 import { DiscordBotService } from '../../src/services/discord-bot.service';
 import { MatchAnalysisService } from '../../src/services/match-analysis.service';
 import { MatchInterpreter } from '../../src/services/match-interpreter.service';
 import { MatchMonitorService } from '../../src/services/match-monitor.service';
 import { MatchPresentationService } from '../../src/services/match-presentation.service';
 import { MatchProcessingService } from '../../src/services/match-processing.service';
-import { OpenRouterCoachingLlmClient } from '../../src/services/openrouter-coaching-llm-client.service';
 import { PlayerStatsService } from '../../src/services/player-stats.service';
 import { TelemetryProcessorService } from '../../src/services/telemetry-processor.service';
-import { TimelineCoachingAnalyzerService } from '../../src/services/timeline-coaching-analyzer.service';
 import { HealthStatusTracker } from '../../src/utils/health-status.util';
 
 const prisma = {
@@ -56,18 +52,14 @@ jest.mock('../../src/data/repositories/player.repository');
 jest.mock('../../src/data/repositories/processed-match.repository');
 jest.mock('../../src/data/repositories/season-cache.repository');
 jest.mock('../../src/data/repositories/telemetry.repository');
-jest.mock('../../src/services/coaching-narrator.service');
-jest.mock('../../src/services/coaching-pipeline.service');
 jest.mock('../../src/services/discord-bot.service');
 jest.mock('../../src/services/match-analysis.service');
 jest.mock('../../src/services/match-interpreter.service');
 jest.mock('../../src/services/match-monitor.service');
 jest.mock('../../src/services/match-presentation.service');
 jest.mock('../../src/services/match-processing.service');
-jest.mock('../../src/services/openrouter-coaching-llm-client.service');
 jest.mock('../../src/services/player-stats.service');
 jest.mock('../../src/services/telemetry-processor.service');
-jest.mock('../../src/services/timeline-coaching-analyzer.service');
 jest.mock('../../src/utils/health-status.util');
 
 const validConfig: AppConfig = {
@@ -89,13 +81,6 @@ const validConfig: AppConfig = {
     healthFilePath: '/tmp/pubg-tracker-bot-health.json',
     shutdownTimeoutMs: 15_000,
   },
-  llm: {
-    coachingEnabled: true,
-    provider: 'openrouter',
-    openRouterApiKey: 'openrouter-key',
-    openRouterModel: 'openrouter-model',
-    timeoutMs: 8_000,
-  },
 };
 
 describe('createApplication', () => {
@@ -115,10 +100,6 @@ describe('createApplication', () => {
     const seasonCacheRepository = jest.mocked(SeasonCacheRepository).mock.instances[0];
     const playerStatsService = jest.mocked(PlayerStatsService).mock.instances[0];
     const telemetryProcessor = jest.mocked(TelemetryProcessorService).mock.instances[0];
-    const timelineAnalyzer = jest.mocked(TimelineCoachingAnalyzerService).mock.instances[0];
-    const llmClient = jest.mocked(OpenRouterCoachingLlmClient).mock.instances[0];
-    const coachingNarrator = jest.mocked(CoachingNarratorService).mock.instances[0];
-    const coachingPipeline = jest.mocked(CoachingPipelineService).mock.instances[0];
     const matchInterpreter = jest.mocked(MatchInterpreter).mock.instances[0];
     const matchAnalysis = jest.mocked(MatchAnalysisService).mock.instances[0];
     const matchProcessing = jest.mocked(MatchProcessingService).mock.instances[0];
@@ -156,38 +137,6 @@ describe('createApplication', () => {
     );
     expect(TelemetryProcessorService).toHaveBeenCalledTimes(1);
     expect(TelemetryProcessorService).toHaveBeenCalledWith();
-    expect(TimelineCoachingAnalyzerService).toHaveBeenCalledTimes(1);
-    expect(OpenRouterCoachingLlmClient).toHaveBeenCalledTimes(1);
-    expect(OpenRouterCoachingLlmClient).toHaveBeenCalledWith({
-      apiKey: validConfig.llm.openRouterApiKey,
-      model: validConfig.llm.openRouterModel,
-      timeoutMs: validConfig.llm.timeoutMs,
-    });
-    expect(CoachingNarratorService).toHaveBeenCalledTimes(1);
-    expect(CoachingNarratorService).toHaveBeenCalledWith(llmClient, {
-      enabled: true,
-      maxLineLength: 240,
-    });
-    expect(CoachingPipelineService).toHaveBeenCalledTimes(1);
-    expect(CoachingPipelineService).toHaveBeenCalledWith({
-      analyze: expect.any(Function),
-      narrate: expect.any(Function),
-    });
-    const coachingDeps = jest.mocked(CoachingPipelineService).mock.calls[0][0];
-    const matchAnalysisPayload = { playerAnalyses: new Map() } as never;
-    const rawEvents = [{ _T: 'LogPlayerTakeDamage' }] as never;
-
-    coachingDeps.analyze(
-      matchAnalysisPayload,
-      [{ name: 'TestPlayer', accountId: 'account.test-player' }],
-      rawEvents
-    );
-
-    expect(timelineAnalyzer.analyze).toHaveBeenCalledWith(
-      matchAnalysisPayload,
-      [{ name: 'TestPlayer', accountId: 'account.test-player' }],
-      rawEvents
-    );
     expect(MatchInterpreter).toHaveBeenCalledTimes(1);
     expect(MatchInterpreter).toHaveBeenCalledWith();
     expect(MatchAnalysisService).toHaveBeenCalledTimes(1);
@@ -196,7 +145,6 @@ describe('createApplication', () => {
       telemetryRepository,
       telemetryProcessor,
       playerStatsService,
-      coachingPipeline,
     });
     expect(MatchProcessingService).toHaveBeenCalledTimes(1);
     expect(MatchProcessingService).toHaveBeenCalledWith({
@@ -272,8 +220,5 @@ describe('createApplication', () => {
     expect(jest.mocked(matchMonitor?.startMonitoring)).toHaveBeenCalledTimes(1);
     expect(jest.mocked(matchMonitor?.stopMonitoring)).toHaveBeenCalledTimes(1);
     expect(prisma.$disconnect).toHaveBeenCalledTimes(1);
-
-    expect(timelineAnalyzer).toBeDefined();
-    expect(coachingNarrator).toBeDefined();
   });
 });

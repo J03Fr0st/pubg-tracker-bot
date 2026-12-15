@@ -6,42 +6,13 @@ import { PlayerRepository } from '../../src/data/repositories/player.repository'
 import { ProcessedMatchRepository } from '../../src/data/repositories/processed-match.repository';
 import { SeasonCacheRepository } from '../../src/data/repositories/season-cache.repository';
 import { TelemetryRepository } from '../../src/data/repositories/telemetry.repository';
-import { CoachingDetectorRegistryService } from '../../src/services/coaching-detector-registry.service';
-import {
-  CoachingCandidateRankerService,
-  CoachingNarrativeBuilderService,
-} from '../../src/services/coaching-insight-ranking.service';
-import { CoachingNarratorService } from '../../src/services/coaching-narrator.service';
-import { CoachingPipelineService } from '../../src/services/coaching-pipeline.service';
-import {
-  DamageConversionDetector,
-  FailedResetDetector,
-  MovementExposureDetector,
-  RecoveryDecisionDetector,
-  TeamSpacingDetector,
-} from '../../src/services/core-coaching-detectors.service';
 import { DiscordBotService } from '../../src/services/discord-bot.service';
-import { EncounterSegmenterService } from '../../src/services/encounter-segmenter.service';
 import { MatchAnalysisService } from '../../src/services/match-analysis.service';
-import {
-  ArmorDisadvantageDetector,
-  CarryContextDetector,
-  LifecycleAccuracyDetector,
-  RedeployContextDetector,
-  UtilityUsageDetector,
-  VehicleDecisionDetector,
-  ZoneRotationDetector,
-} from '../../src/services/match-context-coaching-detectors.service';
 import { MatchInterpreter } from '../../src/services/match-interpreter.service';
 import { MatchPresentationService } from '../../src/services/match-presentation.service';
 import { MatchProcessingService } from '../../src/services/match-processing.service';
-import { PlayerStateProjectorService } from '../../src/services/player-state-projector.service';
 import { PlayerStatsService } from '../../src/services/player-stats.service';
-import { TelemetryContextEnricherService } from '../../src/services/telemetry-context-enricher.service';
 import { TelemetryProcessorService } from '../../src/services/telemetry-processor.service';
-import { TelemetryTimelineBuilderService } from '../../src/services/telemetry-timeline-builder.service';
-import { TimelineCoachingAnalyzerService } from '../../src/services/timeline-coaching-analyzer.service';
-import { TimelineCoachingShadowService } from '../../src/services/timeline-coaching-shadow.service';
 import type { AnalyzedMatch } from '../../src/types/match.types';
 import { makeMatchResponse } from '../fixtures/match-response.fixture';
 import { makeMatchParticipantStats, makeMatchSummary } from '../fixtures/match-summary.fixture';
@@ -84,56 +55,6 @@ function createAnalysis(pubgClient: PubgClient): MatchAnalysisService {
       'steam',
       new SeasonCacheRepository(prisma)
     ),
-    coachingPipeline: new CoachingPipelineService({
-      analyze: () => [],
-      narrate: async () => ({ sections: [] }),
-    }),
-  });
-}
-
-function createTimelineAnalysis(pubgClient: PubgClient): MatchAnalysisService {
-  const timeline = new TimelineCoachingShadowService(
-    new TelemetryTimelineBuilderService(),
-    new PlayerStateProjectorService(),
-    new EncounterSegmenterService()
-  );
-  const analyzer = new TimelineCoachingAnalyzerService(
-    timeline,
-    new TelemetryContextEnricherService(),
-    new CoachingDetectorRegistryService([
-      new LifecycleAccuracyDetector(),
-      new FailedResetDetector(),
-      new TeamSpacingDetector(),
-      new DamageConversionDetector(),
-      new MovementExposureDetector(),
-      new RecoveryDecisionDetector(),
-      new ZoneRotationDetector(),
-      new ArmorDisadvantageDetector(),
-      new UtilityUsageDetector(),
-      new VehicleDecisionDetector(),
-      new CarryContextDetector(),
-      new RedeployContextDetector(),
-    ]),
-    new CoachingCandidateRankerService(),
-    new CoachingNarrativeBuilderService()
-  );
-  const narrator = new CoachingNarratorService(undefined, {
-    enabled: false,
-    maxLineLength: 240,
-  });
-  return new MatchAnalysisService({
-    pubgClient,
-    telemetryRepository: new TelemetryRepository(prisma),
-    telemetryProcessor: new TelemetryProcessorService(),
-    playerStatsService: new PlayerStatsService(
-      pubgClient,
-      'steam',
-      new SeasonCacheRepository(prisma)
-    ),
-    coachingPipeline: new CoachingPipelineService({
-      analyze: (analysis, players, events) => analyzer.analyze(analysis, players, events),
-      narrate: (insights) => narrator.narrate(insights),
-    }),
   });
 }
 
@@ -341,10 +262,6 @@ describe('Discord match presentation gateway', () => {
             'steam',
             new SeasonCacheRepository(prisma)
           ),
-          coachingPipeline: new CoachingPipelineService({
-            analyze: () => [],
-            narrate: async () => ({ sections: [] }),
-          }),
         });
         const matchProcessing = new IsolatedMatchProcessingService({
           pubgClient,
@@ -669,9 +586,9 @@ describe('Discord match presentation gateway', () => {
     ]);
   });
 
-  it('delivers visible timeline coaching through Discord without false DBNO reset wording', async () => {
+  it('delivers only the match summary and player timeline for a tracked death', async () => {
     const pubgClient = new PubgClient({ apiKey: 'test-api-key', shard: 'steam' });
-    const analysisService = createTimelineAnalysis(pubgClient);
+    const analysisService = createAnalysis(pubgClient);
     const playedAt = new Date('2026-07-25T10:00:00.000Z');
     const tracked = {
       name: 'TimelinePlayer',
@@ -735,17 +652,13 @@ describe('Discord match presentation gateway', () => {
     await bot.sendAnalyzedMatch('channel-123', analyzed);
 
     const sentEmbeds = channel.send.mock.calls[0][0].embeds as EmbedBuilder[];
-    const coaching = sentEmbeds.find((embed) => embed.data.title === `Coaching: ${tracked.name}`);
-    expect(coaching?.data.description).toContain('You took 100 damage while dealing 0');
-    expect(coaching?.data.description).not.toContain('before creating a reset');
+    expect(sentEmbeds).toHaveLength(2);
+    expect(sentEmbeds[1].data.description).toContain('Killed by [Enemy]');
   });
 
-  it('still delivers match embeds through Discord when coaching fails', async () => {
+  it('delivers match embeds through Discord for empty telemetry', async () => {
     const pubgClient = new PubgClient({ apiKey: 'test-api-key', shard: 'steam' });
     const analysisService = createAnalysis(pubgClient);
-    jest
-      .spyOn(CoachingPipelineService.prototype, 'run')
-      .mockRejectedValue(new Error('coaching unavailable'));
     jest.spyOn(TelemetryRepository.prototype, 'getTelemetry').mockResolvedValue({ kind: 'miss' });
     jest.spyOn(TelemetryRepository.prototype, 'saveTelemetry').mockResolvedValue(undefined);
     jest.spyOn(pubgClient.matches, 'getTelemetry').mockResolvedValue([]);
@@ -755,10 +668,10 @@ describe('Discord match presentation gateway', () => {
     const channel = createTextChannel();
     jest.mocked(latestDiscordClient().channels.fetch).mockResolvedValue(channel);
     const summary = makeMatchSummary({
-      matchId: 'coaching-failure-match',
+      matchId: 'empty-telemetry-match',
       mapName: 'Baltic_Main',
       gameMode: 'squad',
-      telemetryUrl: 'https://telemetry.example/coaching-failure-match',
+      telemetryUrl: 'https://telemetry.example/empty-telemetry-match',
       players: [
         {
           name: 'ResilientPlayer',

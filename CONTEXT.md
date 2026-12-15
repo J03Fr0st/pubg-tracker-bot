@@ -1,6 +1,6 @@
-# PUBG Match Monitoring and Coaching
+# PUBG Match Monitoring
 
-This glossary defines the canonical language for monitoring selected PUBG players, analyzing their matches and telemetry, and delivering evidence-backed Discord summaries and coaching. Terms describe the product domain, not the code that implements it.
+This glossary defines the canonical language for monitoring selected PUBG players, analyzing their matches and telemetry, and delivering evidence-backed Discord summaries. Terms describe the product domain, not the code that implements it.
 
 ## Players and identity
 
@@ -18,7 +18,7 @@ _Avoid_: Tracked player, watched player.
 
 _Avoid_: Squadmate when the definition must also cover solo and duo modes.
 
-**Monitored Teammate**: A teammate who is also a monitored player and whose telemetry can therefore contribute to team-spacing and trade-pressure evidence.
+**Monitored Teammate**: A teammate on the same roster who is also a monitored player.
 
 **Opponent**: A participant outside the player's roster who was encountered in combat.
 
@@ -54,7 +54,7 @@ _Avoid_: Cached match; processing state and cached data are different concerns.
 
 **Manual Match Processing**: User-triggered analysis and delivery of a specific match ID outside normal automatic detection.
 
-**Match Summary**: The Discord-ready account of one match, including match details, placement, player performance, difficulty, telemetry findings, and optional coaching.
+**Match Summary**: The Discord-ready account of one match, including match details, placement, player performance, difficulty, and telemetry findings.
 
 **Monitoring Channel**: The configured Discord text channel that receives automatic match summaries.
 
@@ -98,78 +98,12 @@ _Avoid_: Cached match; processing state and cached data are different concerns.
 
 **Telemetry Cache**: Saved raw telemetry and derived player analysis for a match, used to avoid downloading and interpreting the same event stream again.
 
-**Knock**: A decisive combat event in which a player puts an opponent into the down-but-not-out state.
+**Knock**: A combat event in which a player puts an opponent into the down-but-not-out state.
 
-**Death**: A decisive combat event in which the player is eliminated from the match.
-
-**Decisive Event**: A monitored player's knock or death used as the anchor for reviewing a fight.
-
-**Fight Context**: The evidence window around a decisive event, combining combat, position, teammate, recovery, and zone facts needed to explain the outcome.
-
-**Reset**: A break in an engagement used to heal, recover, or otherwise stabilize after taking damage before fighting again.
-
-**Bad Reset**: A fight pattern in which the player takes heavy damage, has time to reset, then re-engages the same enemy without a meaningful reposition.
-
-**Trade Pressure**: A teammate's practical ability to damage the same enemy soon enough to punish a knock or death.
-
-**Trade Range**: The player-to-teammate spacing used to judge whether immediate trade pressure was plausible.
-
-**Stacked Angle**: A fight geometry in which the player and teammate attack from nearly the same direction instead of creating distinct lines of pressure.
-
-_Avoid_: Crossfire; a stacked angle is specifically the absence of an effective crossfire.
-
-**Reposition**: Meaningful movement between the first relevant damage and the decisive event that changes the fight's angle or location.
-
-**Height Advantage**: A meaningful vertical-position advantage held by one side of a fight.
-
-**Zone Pressure**: Blue-zone damage shortly before a decisive event that shows the rotation was already costing health or forcing the fight.
-
-**Damage Conversion**: The degree to which damage dealt becomes a favorable combat outcome instead of being outweighed by return damage.
-
-## Coaching
-
-**Coaching Insight**: An evidence-backed lesson for one player, derived from one or more fight contexts and expressed with severity, confidence, and a recommendation.
-
-**Claim**: A human-readable tactical statement supported by specific fight evidence and assigned a confidence level.
-
-**Evidence**: Concrete telemetry facts that justify a coaching claim. Evidence must describe observed match data rather than speculation.
-
-**Severity**: The low, medium, or high importance of the behavior described by a coaching insight.
-
-**Confidence**: The low, medium, or high strength of the available evidence for a claim or insight. Confidence describes evidential support, not the severity of the mistake.
-
-**Recommendation**: The concise corrective action attached to a coaching insight.
-
-**Better Play**: The concrete, evidence-compatible actions the player could have taken in the reviewed situation. These actions bound narration so it does not invent unsupported advice.
-
-**Decisive Mistake**: The highest-ranked supported mistake from a player's reviewed decisive fights.
-
-**Pattern to Fix**: A harmful behavior supported by repetition across multiple reviewed fights rather than by a single event.
-
-**Player Fingerprint**: The dominant recurring behavior profile found across a player's reviewed fights.
-
-**Aggressive re-peeker**: A player fingerprint marked by repeatedly taking heavy damage and re-engaging the same enemy without first resetting or changing the angle.
-
-**Late-rotate fighter**: A player fingerprint marked by entering decisive fights while meaningful blue-zone pressure is already costing health.
-
-**Isolated entry**: A player fingerprint marked by starting fights where a monitored teammate cannot apply trade damage.
-
-**Low-conversion trader**: A player fingerprint marked by repeatedly taking heavy return damage while dealing less than half as much damage back.
-
-**Coaching Narration**: Discord-ready wording of validated coaching insights. Narration may improve presentation but must preserve the supplied facts, confidence, and recommended actions.
-
-**Template Narration**: Deterministic coaching wording used without an external language model or when model-assisted narration is unavailable.
-
-**Model-assisted Narration**: An optional rewrite of validated coaching insights by a language model, constrained to the supplied players, facts, and better-play actions.
-
-_Avoid_: AI analysis; the model narrates existing analysis and does not create new match evidence.
-
-**Coaching Guardrail**: A rule that rejects narration which invents players, numbers, locations, terrain, evidence, or advice outside the validated insight.
+**Death**: A combat event in which a player is eliminated from the match.
 
 ## Discord presentation
 
 **Main Match Embed**: The Discord summary of match metadata, roster placement, team performance, and difficulty.
 
 **Player Embed**: The Discord summary of one player's match stats and telemetry-derived performance.
-
-**Coaching Embed**: The optional Discord section containing evidence-backed coaching for the analyzed players.

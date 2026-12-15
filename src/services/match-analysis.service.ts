@@ -5,7 +5,6 @@ import type {
   PlayerAnalysis,
   TrackedPlayerIdentity,
 } from '../types/analytics-results.types';
-import type { CoachingNarration } from '../types/coaching.types';
 import type { AnalyzedMatch, MatchSummary, MatchSummaryPlayer } from '../types/match.types';
 import {
   CURRENT_TELEMETRY_ANALYSIS_VERSION,
@@ -19,7 +18,6 @@ import {
   type LobbyDifficultyResult,
   type OpponentDifficultyResult,
 } from '../utils/match-difficulty.util';
-import type { CoachingPipelineService } from './coaching-pipeline.service';
 import type { PlayerStatsService } from './player-stats.service';
 import type { TelemetryProcessorService } from './telemetry-processor.service';
 
@@ -28,12 +26,6 @@ export interface MatchAnalysisDependencies {
   telemetryRepository: TelemetryRepository;
   telemetryProcessor: TelemetryProcessorService;
   playerStatsService: PlayerStatsService;
-  coachingPipeline: CoachingPipelineService;
-}
-
-interface LoadedTelemetryAnalysis {
-  matchAnalysis: MatchAnalysis;
-  rawEvents: TelemetryEvent[];
 }
 
 interface DifficultyComputation {
@@ -59,12 +51,11 @@ export class MatchAnalysisService {
     }
 
     try {
-      const { matchAnalysis, rawEvents } = await this.loadOrComputeAnalysis(summary);
+      const matchAnalysis = await this.loadOrComputeAnalysis(summary);
       const { opponentDifficulty, lobbyDifficulty, seasonStats } = await this.computeDifficulty(
         summary,
         matchAnalysis
       );
-      const coachingNarration = await this.runCoaching(summary, matchAnalysis, rawEvents);
 
       return {
         summary,
@@ -72,7 +63,6 @@ export class MatchAnalysisService {
         opponentDifficulty,
         lobbyDifficulty,
         seasonStats,
-        coachingNarration,
       };
     } catch (err) {
       error('Match telemetry analysis failed, falling back to basic summary', {
@@ -83,7 +73,7 @@ export class MatchAnalysisService {
     }
   }
 
-  private async loadOrComputeAnalysis(summary: MatchSummary): Promise<LoadedTelemetryAnalysis> {
+  private async loadOrComputeAnalysis(summary: MatchSummary): Promise<MatchAnalysis> {
     const requestedPlayers: TrackedPlayerIdentity[] = summary.players.map((player) => ({
       name: player.name,
       accountId: player.pubgId,
@@ -116,7 +106,7 @@ export class MatchAnalysisService {
               analysisVersion: cached.analysisVersion,
               playerCount: requestedPlayers.length,
             });
-            return { matchAnalysis: cached.matchAnalysis, rawEvents: cached.rawEvents };
+            return cached.matchAnalysis;
           }
 
           debug('Computing missing player analyses from cached raw telemetry', {
@@ -145,7 +135,7 @@ export class MatchAnalysisService {
             ),
           };
           await this.saveTelemetrySafely(summary.matchId, cached.rawEvents, merged);
-          return { matchAnalysis: merged, rawEvents: cached.rawEvents };
+          return merged;
         }
 
         debug('Recomputing cached telemetry analysis due to version mismatch', {
@@ -161,7 +151,7 @@ export class MatchAnalysisService {
           requestedPlayers
         );
         await this.saveTelemetrySafely(summary.matchId, cached.rawEvents, upgraded);
-        return { matchAnalysis: upgraded, rawEvents: cached.rawEvents };
+        return upgraded;
       }
 
       case 'raw_only': {
@@ -177,7 +167,7 @@ export class MatchAnalysisService {
           requestedPlayers
         );
         await this.saveTelemetrySafely(summary.matchId, cached.rawEvents, matchAnalysis);
-        return { matchAnalysis, rawEvents: cached.rawEvents };
+        return matchAnalysis;
       }
 
       case 'corrupt': {
@@ -211,7 +201,7 @@ export class MatchAnalysisService {
       requestedPlayers
     );
     await this.saveTelemetrySafely(summary.matchId, rawEvents, matchAnalysis);
-    return { matchAnalysis, rawEvents };
+    return matchAnalysis;
   }
 
   private hasPlayerAnalysis(
@@ -355,55 +345,5 @@ export class MatchAnalysisService {
     }
 
     return Array.from(opponentAccountIds);
-  }
-
-  private resolveCoachingTargets(summary: MatchSummary): TrackedPlayerIdentity[] {
-    if (summary.monitoredAccountIds && summary.monitoredAccountIds.length > 0) {
-      const monitoredSet = new Set(summary.monitoredAccountIds);
-      return summary.players
-        .filter((player) => monitoredSet.has(player.pubgId))
-        .map((player) => ({ name: player.name, accountId: player.pubgId }));
-    }
-
-    return summary.players.map((player) => ({ name: player.name, accountId: player.pubgId }));
-  }
-
-  private async runCoaching(
-    summary: MatchSummary,
-    matchAnalysis: MatchAnalysis,
-    rawEvents: TelemetryEvent[]
-  ): Promise<CoachingNarration | undefined> {
-    const coachingTargets = this.resolveCoachingTargets(summary);
-
-    try {
-      const result = await this.deps.coachingPipeline.run(
-        matchAnalysis,
-        coachingTargets,
-        rawEvents
-      );
-      switch (result.kind) {
-        case 'empty':
-          return undefined;
-        case 'failed':
-          error('Coaching pipeline failed, omitting coaching narration', {
-            matchId: summary.matchId,
-            stage: result.stage,
-            reason: result.reason,
-          });
-          return undefined;
-        case 'ok':
-          return result.narration;
-        default: {
-          const exhaustiveCheck: never = result;
-          throw new Error(`Unhandled coaching pipeline result: ${String(exhaustiveCheck)}`);
-        }
-      }
-    } catch (err) {
-      error('Coaching pipeline failed, omitting coaching narration', {
-        matchId: summary.matchId,
-        reason: messageOf(err),
-      });
-      return undefined;
-    }
   }
 }

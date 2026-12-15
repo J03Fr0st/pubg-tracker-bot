@@ -5,17 +5,9 @@ const ts = require('typescript');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SRC_ROOT = path.join(REPO_ROOT, 'src');
 
-const ANALYTICAL_PREFIXES = [
-  'src/services/coaching-',
-  'src/services/timeline-coaching-',
-  'src/services/core-coaching-',
-  'src/services/match-context-coaching-',
-  'src/services/telemetry-',
-];
+const ANALYTICAL_PREFIXES = ['src/services/telemetry-'];
 
 const ANALYTICAL_EXACT_FILES = new Set([
-  'src/services/player-state-projector.service.ts',
-  'src/services/encounter-segmenter.service.ts',
   'src/services/match-interpreter.service.ts',
   'src/services/match-analysis.service.ts',
   'src/services/match-processing.service.ts',
@@ -27,7 +19,6 @@ const PRESENTATION_FILE = 'src/services/match-presentation.service.ts';
 const PRESENTATION_FORBIDDEN_SERVICES = new Set([
   'src/services/player-stats.service',
   'src/services/telemetry-processor.service',
-  'src/services/coaching-pipeline.service',
   'src/services/match-analysis.service',
 ]);
 
@@ -274,7 +265,7 @@ function checkDependencies() {
         }
       }
 
-      // Check 2: Analytical/coaching modules must not import discord.js, discord-bot.service, or match-presentation.service
+      // Check 2: Analytical modules must not import discord.js, discord-bot.service, or match-presentation.service
       if (isAnalyticalFile(relPath)) {
         const isForbiddenDiscord =
           (!resolved.isRelative &&

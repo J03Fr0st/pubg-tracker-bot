@@ -16,7 +16,6 @@ import type {
   PlayerAnalysis,
   SpecialEvent,
 } from '../types/analytics-results.types';
-import type { CoachingNarration } from '../types/coaching.types';
 import type {
   AnalyzedMatch,
   MatchParticipantStats,
@@ -50,14 +49,8 @@ export class MatchPresentationService {
   public constructor(private readonly assets?: MatchAssetLookup) {}
 
   public createEmbeds(analyzedMatch: AnalyzedMatch): EmbedBuilder[] {
-    const {
-      summary,
-      matchAnalysis,
-      opponentDifficulty,
-      lobbyDifficulty,
-      seasonStats,
-      coachingNarration,
-    } = analyzedMatch;
+    const { summary, matchAnalysis, opponentDifficulty, lobbyDifficulty, seasonStats } =
+      analyzedMatch;
     const { matchId, players } = summary;
     const matchColor = MatchColorUtil.generateMatchColor(matchId);
 
@@ -82,11 +75,7 @@ export class MatchPresentationService {
           )
         : this.createBasicPlayerEmbed(player, matchColor, matchId);
     });
-    const coachingEmbeds = coachingNarration
-      ? this.buildCoachingEmbeds(coachingNarration, matchColor)
-      : [];
-
-    return [mainEmbed, ...playerEmbeds, ...coachingEmbeds];
+    return [mainEmbed, ...playerEmbeds];
   }
 
   private createMainEmbed(
@@ -637,53 +626,5 @@ export class MatchPresentationService {
     const humanWord = difficulty.humanCount === 1 ? 'human' : 'humans';
     const botWord = difficulty.botCount === 1 ? 'bot' : 'bots';
     return `🏟️ Lobby Difficulty: **${difficulty.label}** (${difficulty.score}/100, ${difficulty.playerCount} ${playerWord}: ${difficulty.humanCount} ${humanWord}, ${difficulty.botCount} ${botWord})`;
-  }
-
-  private buildCoachingEmbeds(narration: CoachingNarration, matchColor: number): EmbedBuilder[] {
-    const maxDescriptionLength = 3900;
-    const sectionsByPlayer = new Map<string, string[]>();
-
-    for (const section of narration.sections) {
-      const block = section.lines.join('\n').trim();
-      if (!block) continue;
-      const blocks = sectionsByPlayer.get(section.playerName) ?? [];
-      blocks.push(block);
-      sectionsByPlayer.set(section.playerName, blocks);
-    }
-
-    const embeds: EmbedBuilder[] = [];
-    for (const [playerName, blocks] of sectionsByPlayer) {
-      const descriptions: string[] = [];
-      let currentDescription = '';
-
-      for (const block of blocks) {
-        const safeBlock =
-          block.length <= maxDescriptionLength
-            ? block
-            : `${block.slice(0, maxDescriptionLength - 3)}...`;
-        const nextDescription = currentDescription
-          ? `${currentDescription}\n\n${safeBlock}`
-          : safeBlock;
-        if (nextDescription.length <= maxDescriptionLength) {
-          currentDescription = nextDescription;
-          continue;
-        }
-        descriptions.push(currentDescription);
-        currentDescription = safeBlock;
-      }
-
-      if (currentDescription) descriptions.push(currentDescription);
-      descriptions.forEach((description, index) => {
-        const continuation = index === 0 ? '' : ` (${index + 1})`;
-        embeds.push(
-          new EmbedBuilder()
-            .setTitle(`Coaching: ${playerName}${continuation}`)
-            .setDescription(description)
-            .setColor(matchColor)
-        );
-      });
-    }
-
-    return embeds;
   }
 }

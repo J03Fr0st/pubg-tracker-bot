@@ -1,50 +1,17 @@
 # PUBG Tracker Bot
 
-A sophisticated Discord bot built with TypeScript that provides comprehensive PUBG (PlayerUnknown's Battlegrounds) match analysis, performance tracking, and AI-powered coaching recommendations. The bot automatically monitors player matches, performs detailed telemetry analysis, and delivers strategic insights to help players improve their gameplay.
+This TypeScript Discord bot tracks PUBG matches and publishes team summaries, player statistics and match timelines.
 
 ## 🚀 Key Features
 
 ### 🎯 Advanced Match Analysis
 - **Real-time Match Monitoring** - Automatic detection and processing of new matches
-- **Comprehensive Telemetry Analysis** - Deep dive into match data with strategic insights
-- **Performance Scoring** - 0-100 scoring system across multiple categories
-- **Critical Mistake Identification** - Pinpoint high-impact errors with specific fixes
-- **Strategic Recommendations** - Priority-based advice for immediate and long-term improvement
-
-### 🧠 AI-Powered Coaching System
-- **Personalized Coaching Tips** - Tailored recommendations based on individual performance
-- **Categorized Improvement Plans** - Immediate, short-term, and long-term development paths
-- **Difficulty-Based Learning** - Easy, medium, and hard skill development tracks
-- **Role-Specific Analysis** - Individual player contribution assessment
-
-### 📊 Detailed Performance Analytics
-- **Engagement Analysis** - Combat effectiveness, weapon optimization, positioning strategies
-- **Zone Management** - Rotation timing, blue zone damage analysis, path efficiency
-- **Team Coordination** - Revive efficiency, spacing analysis, communication effectiveness
-- **Weapon Effectiveness** - Kill/shot ratios, optimal range analysis, loadout recommendations
+- **Player timelines** - Kills, knocks, deaths, revives and special events
 
 ### 🎮 Discord Integration
 - **Slash Commands** - Easy-to-use Discord commands for bot management
 - **Rich Embeds** - Beautiful, detailed match summaries with color-coded performance
 - **Automatic Analysis** - Seamless integration with match monitoring for instant insights
-- **Multi-Category Reports** - Comprehensive breakdowns across all performance areas
-
-## 🎯 Analysis Capabilities
-
-### What the Bot Analyzes
-- ✅ **Positioning Patterns** - Zone management, rotation efficiency, compound holding
-- ✅ **Combat Effectiveness** - Engagement outcomes, weapon performance, range optimization
-- ✅ **Team Coordination** - Revive success rates, spacing, communication indicators
-- ✅ **Decision Making** - Timing patterns, strategic choices, risk assessment
-- ✅ **Resource Management** - Looting efficiency, healing management, throwable usage
-- ✅ **Third-Party Detection** - Multi-team encounter analysis and vulnerability assessment
-
-### Performance Scoring System (0-100)
-- **90-100**: Excellent performance - Minor optimizations only
-- **80-89**: Good performance with minor improvement areas
-- **70-79**: Average performance with clear development opportunities
-- **60-69**: Below average - Requires focused attention
-- **<60**: Poor performance - Significant improvement needed
 
 ## 🎮 Discord Commands
 
@@ -195,7 +162,6 @@ pubg-tracker-bot/
 │   │   └── repositories/     # Data access layer
 │   ├── services/             # Core business logic
 │   │   ├── analyzers/        # Specialized analysis services
-│   │   ├── coaching-tips.service.ts      # AI coaching system
 │   │   ├── discord-bot.service.ts        # Discord integration
 │   │   ├── match-monitor.service.ts      # Match monitoring
 │   │   ├── pubg-api.service.ts          # PUBG API client
@@ -257,15 +223,6 @@ When a new match is detected, the bot automatically sends detailed analysis incl
 
 1. **Overview Embed** - Match details, team performance, combat summary
 2. **Player Performance** - Individual stats with kill/knock details and 2D replay links
-3. **Critical Mistakes** - High-impact errors with specific improvement recommendations
-4. **Strategic Analysis** - Engagement, positioning, and team coordination breakdowns
-5. **Coaching Tips** - Personalized improvement plans categorized by timeframe and difficulty
-
-### Performance Categories Analyzed
-- **Positioning Score** (0-100) - Zone management, rotation timing, compound holding
-- **Engagement Score** (0-100) - Combat effectiveness, weapon choice, range optimization
-- **Teamwork Score** (0-100) - Coordination, revives, communication indicators
-- **Decision Making Score** (0-100) - Strategic choices, timing, risk assessment
 
 ## 🚀 Versioning and Releases
 
@@ -314,12 +271,6 @@ For detailed release information, see [VERSIONING.md](VERSIONING.md).
 3. **Include Full Teams** - Add all squad members for accurate team coordination analysis
 4. **Review Regularly** - Check analysis results weekly for consistent improvement tracking
 
-### Interpreting Analysis Results
-- **Prioritize HIGH Impact Recommendations** - Focus on these first for maximum improvement
-- **Start with IMMEDIATE Category Tips** - Quick wins that can be applied in the next game
-- **Track Progress Over Time** - Monitor improvement in specific categories across multiple matches
-- **Address Consistent Weaknesses** - Focus on patterns that appear across multiple matches
-
 ## 🤝 Contributing
 
 We welcome contributions to improve the PUBG Tracker Bot! Here's how to get started:
@@ -367,7 +318,3 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - **API Keys**: Regularly rotate PUBG API keys and Discord tokens
 - **Updates**: Keep dependencies updated to patch security vulnerabilities
 - **Access Control**: Limit Discord bot permissions to only what's necessary
-
----
-
-**Transform your PUBG gameplay with AI-powered analysis and coaching!** 🎮🚀
