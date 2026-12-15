@@ -87,6 +87,35 @@ describe('TelemetryRepository', () => {
     );
   });
 
+  it('stores compact telemetry without returning the payload and restores every event in order', async () => {
+    const events = Array.from({ length: 1200 }, (_, i) => ({
+      _T: 'LogPlayerPosition',
+      character: { name: 'Player一', location: { x: i, y: 10000, z: 50 } },
+    }));
+    await repo.saveTelemetry(events as never, makeAnalysis());
+    const write = (mockPrisma.matchTelemetry.upsert as jest.Mock).mock.calls[0][0];
+    expect(write.select).toEqual({ matchId: true });
+    expect(JSON.stringify(write.create.rawEvents).length).toBeLessThan(
+      JSON.stringify(events).length / 2
+    );
+    expect(write.update.rawEvents).toEqual(write.create.rawEvents);
+    (mockPrisma.matchTelemetry.findUnique as jest.Mock).mockResolvedValue(write.create);
+    const result = await repo.getTelemetry('match-1');
+    expect(result.kind).toBe('hit');
+    if (result.kind !== 'hit') throw new Error('expected cache hit');
+    expect(result.rawEvents).toEqual(events);
+  });
+
+  it('treats damaged compressed telemetry as a corrupt cache entry', async () => {
+    (mockPrisma.matchTelemetry.findUnique as jest.Mock).mockResolvedValue({
+      rawEvents: { encoding: 'gzip-json-v1', chunks: ['broken'] },
+    });
+    expect(await repo.getTelemetry('match-1')).toMatchObject({
+      kind: 'corrupt',
+      reason: 'Invalid compressed telemetry',
+    });
+  });
+
   it('serializes analysis dates in the cache envelope', async () => {
     (mockPrisma.matchTelemetry.upsert as jest.Mock).mockResolvedValue({});
 
