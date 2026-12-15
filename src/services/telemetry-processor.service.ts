@@ -1,13 +1,10 @@
 import {
   DAMAGE_CAUSER_NAME,
   DamageInfoUtils,
-  type LogItemPickupFromCarepackage,
-  type LogItemUse,
   type LogPlayerKillV2,
   type LogPlayerMakeGroggy,
   type LogPlayerRevive,
   type LogPlayerTakeDamage,
-  type LogPlayerUseFlareGun,
   type LogWeaponFireCount,
   type TelemetryEvent,
 } from '@j03fr0st/pubg-ts';
@@ -23,10 +20,7 @@ import type {
 } from '../types/analytics-results.types';
 import { debug } from '../utils/logger';
 
-/** Secret room / basement keys and key cards, e.g. Item_BTSecretRoom_Key_C, Item_Secuity_KeyCard_C. */
-const KEY_ITEM_PATTERN = /_Key(Card)?_C$/;
-const PICKUP_WINDOW_MS = 10_000;
-const PICKUP_RADIUS_CM = 300;
+import { collectSpecialEvents, specialEventActor } from '../utils/special-events.util';
 
 export class TelemetryProcessorService {
   private isPlayerMatch(
@@ -121,15 +115,7 @@ export class TelemetryProcessorService {
     const fireCountEvents = telemetryData.filter(
       (e) => e._T === 'LogWeaponFireCount'
     ) as LogWeaponFireCount[];
-    const specialEvents = telemetryData
-      .filter(
-        (e): e is SpecialEvent =>
-          (e._T === 'LogItemUse' && KEY_ITEM_PATTERN.test((e as LogItemUse).item?.itemId ?? '')) ||
-          e._T === 'LogItemPickupFromCarepackage' ||
-          e._T === 'LogPlayerUseFlareGun'
-      )
-      .filter((event) => event._D && Number.isFinite(Date.parse(event._D)))
-      .sort((a, b) => Date.parse(a._D!) - Date.parse(b._D!));
+    const specialEvents = collectSpecialEvents(telemetryData);
 
     const playerAnalyses = new Map<string, PlayerAnalysis>();
 
@@ -155,49 +141,10 @@ export class TelemetryProcessorService {
     return {
       matchId,
       playerAnalyses,
+      lobbySpecialEvents: specialEvents,
       processingTimeMs: Date.now() - startTime,
       totalEventsProcessed: telemetryData.length,
     };
-  }
-
-  /** Keeps the player's special events, with one care package entry per crate looted. */
-  private filterSpecialEvents(
-    events: SpecialEvent[],
-    identity: TrackedPlayerIdentity
-  ): SpecialEvent[] {
-    const lootedCrates: Array<{
-      id: number | undefined;
-      time: number;
-      location: { x: number; y: number } | undefined;
-    }> = [];
-    return events.filter((event) => {
-      if (event._T === 'LogPlayerUseFlareGun') {
-        return this.isPlayerMatch((event as LogPlayerUseFlareGun).attacker, identity);
-      }
-      if (!this.isPlayerMatch(event.character, identity)) return false;
-      if (event._T !== 'LogItemPickupFromCarepackage') return true;
-      const id = (event as LogItemPickupFromCarepackage).carePackageUniqueId;
-      const location = event.character?.location;
-      const time = Date.parse(event._D!);
-      if (id != null && lootedCrates.some((crate) => crate.id === id)) return false;
-
-      // Only infer a match when at least one pickup lacks a crate ID.
-      const nearby = lootedCrates.find(
-        (crate) =>
-          (id == null || crate.id == null) &&
-          time - crate.time <= PICKUP_WINDOW_MS &&
-          location &&
-          crate.location &&
-          Math.hypot(location.x - crate.location.x, location.y - crate.location.y) <=
-            PICKUP_RADIUS_CM
-      );
-      if (nearby) {
-        nearby.id ??= id;
-        return false;
-      }
-      lootedCrates.push({ id, time, location });
-      return true;
-    });
   }
 
   /**
@@ -246,7 +193,9 @@ export class TelemetryProcessorService {
     const playerDamageTaken = allDamage.filter((d) => this.isPlayerMatch(d.victim, identity));
     const playerRevives = allRevives.filter((r) => this.isPlayerMatch(r.reviver, identity));
     const playerFireCounts = allFireCounts.filter((f) => this.isPlayerMatch(f.character, identity));
-    const playerSpecialEvents = this.filterSpecialEvents(allSpecialEvents, identity);
+    const playerSpecialEvents = allSpecialEvents.filter((event) =>
+      this.isPlayerMatch(specialEventActor(event), identity)
+    );
 
     // Debug: Log filtered results
     debug('Filtered telemetry events for player', {

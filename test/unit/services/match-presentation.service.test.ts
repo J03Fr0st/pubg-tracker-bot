@@ -1,5 +1,6 @@
 import { EmbedBuilder } from 'discord.js';
 import { MatchPresentationService } from '../../../src/services/match-presentation.service';
+import { TelemetryProcessorService } from '../../../src/services/telemetry-processor.service';
 import type { MatchAnalysis, PlayerAnalysis } from '../../../src/types/analytics-results.types';
 import type { AnalyzedMatch } from '../../../src/types/match.types';
 import {
@@ -390,6 +391,58 @@ describe('createEmbedBatches', () => {
 });
 
 describe('MatchPresentationService special events', () => {
+  it('shows a chronological lobby timeline while keeping personal events separate', async () => {
+    const tracked = { name: 'Alpha', accountId: 'account.alpha', zone: ['pochinki'] };
+    const other = { name: 'Bravo', accountId: 'account.bravo', location: { x: 148756, y: 354433 } };
+    const at = (seconds: number) =>
+      new Date(MATCH_PLAYED_AT.getTime() + seconds * 1000).toISOString();
+    const loot = { _T: 'LogItemPickupFromCarepackage', carePackageUniqueId: 7 };
+    const events = [
+      { ...loot, _D: at(64), character: other },
+      { ...loot, _D: at(63), character: other },
+      { ...loot, _D: at(62), character: tracked },
+      { _T: 'LogPlayerUseFlareGun', _D: at(61), attacker: other },
+      {
+        _T: 'LogItemUse',
+        _D: at(60),
+        character: tracked,
+        item: { itemId: 'Item_BTSecretRoom_Key_C' },
+      },
+    ] as unknown as PlayerAnalysis['specialEvents'];
+    const summary = makeMatchSummary({
+      matchId: 'lobby',
+      mapName: 'Baltic_Main',
+      gameMode: 'squad',
+      players: [
+        { name: tracked.name, pubgId: tracked.accountId, stats: makeMatchParticipantStats() },
+      ],
+    });
+    const processor = new TelemetryProcessorService();
+    const matchAnalysis = await processor.processMatchTelemetry(events, 'lobby', summary.playedAt, [
+      tracked,
+    ]);
+    const service = new MatchPresentationService();
+    const embeds = service.createEmbeds({ summary, matchAnalysis });
+    expect(embeds).toHaveLength(2);
+    expect(embeds[0].data.description?.split('**SPECIAL EVENT TIMELINE**\n')[1]).toBe(
+      [
+        '`01:00` **Alpha** 🗝️ Used secret room key @ Pochinki',
+        '`01:01` **Bravo** 🚨 Fired flare gun @ grid B-L',
+        '`01:02` **Alpha** 📦 Looted care package @ Pochinki',
+        '`01:03` **Bravo** 📦 Looted care package @ grid B-L',
+      ].join('\n')
+    );
+    expect(embeds[1].data.description).not.toContain('Fired flare gun');
+    expect(service.createEmbeds({ summary })[0].data.description).not.toContain('SPECIAL EVENT');
+
+    const many = Array.from({ length: 120 }, (_, i) => ({ ...events[3], _D: at(i) }));
+    const busy = await processor.processMatchTelemetry(many, 'lobby', summary.playedAt, [tracked]);
+    const description = service.createEmbeds({ summary, matchAnalysis: busy })[0].data.description!;
+    expect(description.length).toBeLessThanOrEqual(4096);
+    expect(description).toContain('**Combat Summary**');
+    expect(description).toContain('**Bravo**');
+  });
+
   it('logs special events in the player timeline with the zone or map grid square', () => {
     const service = new MatchPresentationService();
     const at = (minute: number) =>
@@ -439,5 +492,71 @@ describe('MatchPresentationService special events', () => {
         '`20:00` 🚨 Fired flare gun @ grid H-P',
       ].join('\n')
     );
+  });
+
+  it('skips invalid timestamps, sorts lobby events, clamps pre-match times and guards empty names/itemIds', () => {
+    const service = new MatchPresentationService();
+    const at = (seconds: number) =>
+      new Date(MATCH_PLAYED_AT.getTime() + seconds * 1000).toISOString();
+    const summary = makeMatchSummary({
+      matchId: 'edge-special',
+      mapName: 'Baltic_Main',
+      gameMode: 'squad',
+      players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
+    });
+    const matchAnalysis = createMatchAnalysis('edge-special', []);
+    matchAnalysis.lobbySpecialEvents = [
+      { _T: 'LogPlayerUseFlareGun', _D: undefined, attacker: { name: 'MissingTime' } },
+      { _T: 'LogPlayerUseFlareGun', _D: 'not-a-date', attacker: { name: 'BadTime' } },
+      { _T: 'LogItemUse', _D: at(90), character: { name: '[]', zone: ['pochinki'] }, item: {} },
+      { _T: 'LogPlayerUseFlareGun', _D: at(-5), attacker: { name: 'Early', zone: ['mylta'] } },
+    ] as unknown as PlayerAnalysis['specialEvents'];
+
+    const description = service.createEmbeds({ summary, matchAnalysis })[0].data.description ?? '';
+
+    expect(description.split('**SPECIAL EVENT TIMELINE**\n')[1]).toBe(
+      [
+        '`00:00` **Early** 🚨 Fired flare gun @ Mylta',
+        '`01:30` **Unknown Player** 🗝️ Used secret room key @ Pochinki',
+      ].join('\n')
+    );
+  });
+
+  it('omits the lobby timeline instead of exceeding 4096 chars when no event line fits the budget', () => {
+    const service = new MatchPresentationService();
+    const at = (seconds: number) =>
+      new Date(MATCH_PLAYED_AT.getTime() + seconds * 1000).toISOString();
+    const heading = '**SPECIAL EVENT TIMELINE**';
+    const probeSummary = makeMatchSummary({
+      matchId: 'tight-budget',
+      mapName: 'M',
+      gameMode: 'squad',
+      players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
+    });
+    const probeLength = service.createEmbeds({ summary: probeSummary })[0].data.description!.length;
+    // Pad mapName so remaining budget equals heading.length exactly (where appending "\n…" would exceed 4096).
+    const targetBaseLength = 4096 - 2 - heading.length;
+    const summary = makeMatchSummary({
+      matchId: 'tight-budget',
+      mapName: 'M'.repeat(1 + (targetBaseLength - probeLength)),
+      gameMode: 'squad',
+      players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
+    });
+    const baseDescription = service.createEmbeds({ summary })[0].data.description ?? '';
+    expect(4096 - baseDescription.length - 2).toBe(heading.length);
+
+    const matchAnalysis = createMatchAnalysis('tight-budget', []);
+    matchAnalysis.lobbySpecialEvents = [
+      {
+        _T: 'LogPlayerUseFlareGun',
+        _D: at(60),
+        attacker: { name: 'Bravo', zone: ['pochinki'] },
+      },
+    ] as unknown as PlayerAnalysis['specialEvents'];
+
+    const description = service.createEmbeds({ summary, matchAnalysis })[0].data.description ?? '';
+
+    expect(description.length).toBeLessThanOrEqual(4096);
+    expect(description).not.toContain(heading);
   });
 });

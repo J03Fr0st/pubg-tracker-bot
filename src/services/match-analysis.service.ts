@@ -18,6 +18,7 @@ import {
   type LobbyDifficultyResult,
   type OpponentDifficultyResult,
 } from '../utils/match-difficulty.util';
+import { collectSpecialEvents } from '../utils/special-events.util';
 import type { PlayerStatsService } from './player-stats.service';
 import type { TelemetryProcessorService } from './telemetry-processor.service';
 
@@ -106,6 +107,7 @@ export class MatchAnalysisService {
               analysisVersion: cached.analysisVersion,
               playerCount: requestedPlayers.length,
             });
+            cached.matchAnalysis.lobbySpecialEvents ??= collectSpecialEvents(cached.rawEvents);
             return cached.matchAnalysis;
           }
 
@@ -128,6 +130,10 @@ export class MatchAnalysisService {
           const merged: MatchAnalysis = {
             matchId: cached.matchAnalysis.matchId,
             playerAnalyses: mergedAnalyses,
+            lobbySpecialEvents:
+              incremental.lobbySpecialEvents ??
+              cached.matchAnalysis.lobbySpecialEvents ??
+              collectSpecialEvents(cached.rawEvents),
             processingTimeMs: cached.matchAnalysis.processingTimeMs + incremental.processingTimeMs,
             totalEventsProcessed: Math.max(
               cached.matchAnalysis.totalEventsProcessed,

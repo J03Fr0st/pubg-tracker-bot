@@ -79,6 +79,8 @@ export interface PlayerAnalysis extends PlayerTelemetry, PlayerStats {}
 export interface MatchAnalysis {
   matchId: string;
   playerAnalyses: Map<string, PlayerAnalysis>;
+  /** Rebuilt from raw telemetry on cache hits. */
+  lobbySpecialEvents?: SpecialEvent[];
   processingTimeMs: number;
   totalEventsProcessed: number;
 }

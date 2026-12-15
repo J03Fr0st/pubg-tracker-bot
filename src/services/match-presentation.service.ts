@@ -29,6 +29,7 @@ import type {
   LobbyDifficultyResult,
   OpponentDifficultyResult,
 } from '../utils/match-difficulty.util';
+import { specialEventActor } from '../utils/special-events.util';
 
 /** Map side length in 1km grid squares; maps not listed are 8km. */
 const MAP_GRID_SIZE_KM: Record<string, number> = {
@@ -58,7 +59,8 @@ export class MatchPresentationService {
       summary,
       matchColor,
       lobbyDifficulty,
-      opponentDifficulty
+      opponentDifficulty,
+      matchAnalysis?.lobbySpecialEvents
     );
     const participantStats = this.buildParticipantStatsMap(summary.lobbyPlayers);
     const playerEmbeds = players.map((player) => {
@@ -82,7 +84,8 @@ export class MatchPresentationService {
     summary: MatchSummary,
     matchColor: number,
     lobbyDifficulty?: LobbyDifficultyResult,
-    opponentDifficulty?: OpponentDifficultyResult
+    opponentDifficulty?: OpponentDifficultyResult,
+    specialEvents: SpecialEvent[] = []
   ): EmbedBuilder {
     const { mapName, gameMode, playedAt, matchId } = summary;
     const dateString = playedAt
@@ -160,9 +163,28 @@ export class MatchPresentationService {
       }
     }
 
+    let description = mainDescriptionLines.join('\n');
+    const validSpecialEvents = specialEvents
+      .filter((event): event is SpecialEvent & { _D: string } => {
+        return typeof event._D === 'string' && Number.isFinite(Date.parse(event._D));
+      })
+      .sort((left, right) => Date.parse(left._D) - Date.parse(right._D));
+    if (validSpecialEvents.length) {
+      const lines = validSpecialEvents.map((event) => {
+        const time = this.formatMatchTime(event._D, playedAt);
+        const name = this.sanitizePlayerNameForDiscord(specialEventActor(event)?.name ?? '');
+        return `\`${time}\` **${name}** ${this.formatSpecialEvent(event, mapName)}`;
+      });
+      const timeline = this.fitTimelineToBudget(
+        ['**SPECIAL EVENT TIMELINE**', ...lines].join('\n'),
+        4096 - description.length - 2
+      );
+      if (timeline) description += `\n\n${timeline}`;
+    }
+
     return new EmbedBuilder()
       .setTitle('🎮 PUBG Match Summary')
-      .setDescription(mainDescriptionLines.join('\n'))
+      .setDescription(description)
       .setColor(matchColor)
       .setFooter({ text: `PUBG Match Tracker - ${matchId}` })
       .setTimestamp(playedAt);
@@ -326,6 +348,7 @@ export class MatchPresentationService {
       includedLines.push(eventLine);
     }
 
+    if (includedLines.length === 1) return '';
     if (includedLines.length <= eventLines.length) {
       includedLines.push('…');
     }
@@ -502,7 +525,7 @@ export class MatchPresentationService {
       const { character } = event as LogItemPickupFromCarepackage;
       return `📦 Looted care package${this.formatPlace(character, mapName)}`;
     }
-    const keyName = event.item?.itemId.includes('KeyCard') ? 'key card' : 'secret room key';
+    const keyName = event.item?.itemId?.includes('KeyCard') ? 'key card' : 'secret room key';
     return `🗝️ Used ${keyName}${this.formatPlace(event.character, mapName)}`;
   }
 
@@ -600,8 +623,9 @@ export class MatchPresentationService {
   }
 
   private formatMatchTime(eventTime: string, matchStart: Date): string {
-    const relativeSeconds = Math.round(
-      (new Date(eventTime).getTime() - matchStart.getTime()) / 1000
+    const relativeSeconds = Math.max(
+      0,
+      Math.round((new Date(eventTime).getTime() - matchStart.getTime()) / 1000)
     );
     const minutes = Math.floor(relativeSeconds / 60);
     const seconds = relativeSeconds % 60;
@@ -610,10 +634,11 @@ export class MatchPresentationService {
 
   private sanitizePlayerNameForDiscord(playerName: string): string {
     if (!playerName) return 'Unknown Player';
-    return playerName
+    const sanitized = playerName
       .replace(/[[\]()]/g, '')
       .replace(/[*~`|]/g, '\\$&')
       .trim();
+    return sanitized || 'Unknown Player';
   }
 
   private formatOpponentDifficulty(difficulty: OpponentDifficultyResult): string {
