@@ -18,7 +18,7 @@ _Avoid_: Tracked player, watched player.
 
 _Avoid_: Squadmate when the definition must also cover solo and duo modes.
 
-**Monitored Teammate**: A teammate who is also a monitored player and whose telemetry can therefore contribute to team-spacing and trade-pressure evidence.
+**Monitored Teammate**: A teammate on the same roster who is also a monitored player.
 
 **Opponent**: A participant outside the player's roster who was encountered in combat.
 
@@ -98,33 +98,9 @@ _Avoid_: Cached match; processing state and cached data are different concerns.
 
 **Telemetry Cache**: Saved raw telemetry and derived player analysis for a match, used to avoid downloading and interpreting the same event stream again.
 
-**Knock**: A decisive combat event in which a player puts an opponent into the down-but-not-out state.
+**Knock**: A combat event in which a player puts an opponent into the down-but-not-out state.
 
-**Death**: A decisive combat event in which the player is eliminated from the match.
-
-**Decisive Event**: A monitored player's knock or death used as the anchor for reviewing a fight.
-
-**Fight Context**: The evidence window around a decisive event, combining combat, position, teammate, recovery, and zone facts needed to explain the outcome.
-
-**Reset**: A break in an engagement used to heal, recover, or otherwise stabilize after taking damage before fighting again.
-
-**Bad Reset**: A fight pattern in which the player takes heavy damage, has time to reset, then re-engages the same enemy without a meaningful reposition.
-
-**Trade Pressure**: A teammate's practical ability to damage the same enemy soon enough to punish a knock or death.
-
-**Trade Range**: The player-to-teammate spacing used to judge whether immediate trade pressure was plausible.
-
-**Stacked Angle**: A fight geometry in which the player and teammate attack from nearly the same direction instead of creating distinct lines of pressure.
-
-_Avoid_: Crossfire; a stacked angle is specifically the absence of an effective crossfire.
-
-**Reposition**: Meaningful movement between the first relevant damage and the decisive event that changes the fight's angle or location.
-
-**Height Advantage**: A meaningful vertical-position advantage held by one side of a fight.
-
-**Zone Pressure**: Blue-zone damage shortly before a decisive event that shows the rotation was already costing health or forcing the fight.
-
-**Damage Conversion**: The degree to which damage dealt becomes a favorable combat outcome instead of being outweighed by return damage.
+**Death**: A combat event in which a player is eliminated from the match.
 
 ## Discord presentation
 
