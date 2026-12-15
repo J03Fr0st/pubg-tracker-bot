@@ -29,6 +29,7 @@ import type {
   LobbyDifficultyResult,
   OpponentDifficultyResult,
 } from '../utils/match-difficulty.util';
+import { specialEventActor } from '../utils/special-events.util';
 
 /** Map side length in 1km grid squares; maps not listed are 8km. */
 const MAP_GRID_SIZE_KM: Record<string, number> = {
@@ -58,7 +59,8 @@ export class MatchPresentationService {
       summary,
       matchColor,
       lobbyDifficulty,
-      opponentDifficulty
+      opponentDifficulty,
+      matchAnalysis?.lobbySpecialEvents
     );
     const participantStats = this.buildParticipantStatsMap(summary.lobbyPlayers);
     const playerEmbeds = players.map((player) => {
@@ -82,7 +84,8 @@ export class MatchPresentationService {
     summary: MatchSummary,
     matchColor: number,
     lobbyDifficulty?: LobbyDifficultyResult,
-    opponentDifficulty?: OpponentDifficultyResult
+    opponentDifficulty?: OpponentDifficultyResult,
+    specialEvents: SpecialEvent[] = []
   ): EmbedBuilder {
     const { mapName, gameMode, playedAt, matchId } = summary;
     const dateString = playedAt
@@ -160,9 +163,23 @@ export class MatchPresentationService {
       }
     }
 
+    let description = mainDescriptionLines.join('\n');
+    if (specialEvents.length) {
+      const lines = specialEvents.map((event) => {
+        const time = this.formatMatchTime(event._D!, playedAt);
+        const name = this.sanitizePlayerNameForDiscord(specialEventActor(event)?.name ?? '');
+        return `\`${time}\` **${name}** ${this.formatSpecialEvent(event, mapName)}`;
+      });
+      const timeline = this.fitTimelineToBudget(
+        ['**SPECIAL EVENT TIMELINE**', ...lines].join('\n'),
+        4096 - description.length - 2
+      );
+      if (timeline) description += `\n\n${timeline}`;
+    }
+
     return new EmbedBuilder()
       .setTitle('🎮 PUBG Match Summary')
-      .setDescription(mainDescriptionLines.join('\n'))
+      .setDescription(description)
       .setColor(matchColor)
       .setFooter({ text: `PUBG Match Tracker - ${matchId}` })
       .setTimestamp(playedAt);

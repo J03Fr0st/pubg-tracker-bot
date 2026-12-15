@@ -6,6 +6,7 @@ This TypeScript Discord bot tracks PUBG matches and publishes team summaries, pl
 
 ### 🎯 Advanced Match Analysis
 - **Real-time Match Monitoring** - Automatic detection and processing of new matches
+- **Special event timeline** - Key uses, care package pickups and flares across the lobby, with the player, time and location
 - **Player timelines** - Kills, knocks, deaths, revives and special events
 
 ### 🎮 Discord Integration

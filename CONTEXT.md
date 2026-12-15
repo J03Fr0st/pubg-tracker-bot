@@ -104,6 +104,6 @@ _Avoid_: Cached match; processing state and cached data are different concerns.
 
 ## Discord presentation
 
-**Main Match Embed**: The Discord summary of match metadata, roster placement, team performance, and difficulty.
+**Main Match Embed**: The Discord summary of match metadata, roster placement, team performance, difficulty, and special events across the lobby.
 
 **Player Embed**: The Discord summary of one player's match stats and telemetry-derived performance.

@@ -111,6 +111,11 @@ describe('MatchAnalysisService', () => {
     const rawEvents: TelemetryEvent[] = [
       { _D: MATCH_PLAYED_AT.toISOString(), _T: 'LogMatchStart' } as TelemetryEvent,
     ];
+    rawEvents.push({
+      _T: 'LogPlayerUseFlareGun',
+      _D: MATCH_PLAYED_AT.toISOString(),
+      attacker: { name: 'Untracked', accountId: 'account.other' },
+    } as unknown as TelemetryEvent);
     const cachedAnalysis = createMatchAnalysis('cached-v2-match', [
       ['account.alpha', createPlayerAnalysis('Alpha', 'account.alpha')],
     ]);
@@ -144,6 +149,7 @@ describe('MatchAnalysisService', () => {
     const result = await service.analyze(summary);
 
     expect(result.matchAnalysis).toBe(cachedAnalysis);
+    expect(result.matchAnalysis?.lobbySpecialEvents).toEqual([rawEvents[1]]);
     expect(downloadTelemetry).not.toHaveBeenCalled();
     expect(processTelemetry).not.toHaveBeenCalled();
     expect(saveTelemetry).not.toHaveBeenCalled();
