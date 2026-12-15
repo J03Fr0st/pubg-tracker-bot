@@ -1,8 +1,11 @@
 import type {
+  LogItemPickupFromCarepackage,
+  LogItemUse,
   LogPlayerKillV2,
   LogPlayerMakeGroggy,
   LogPlayerRevive,
   LogPlayerTakeDamage,
+  LogPlayerUseFlareGun,
 } from '@j03fr0st/pubg-ts';
 
 // ONLY create types for our calculated results - not raw events
@@ -52,7 +55,11 @@ export interface PlayerTelemetry {
   reviveEvents: LogPlayerRevive[];
   deathEvents: LogPlayerKillV2[];
   knockedDownEvents: LogPlayerMakeGroggy[];
+  /** Notable non-combat moments: key uses, care package loots, flare gun shots. */
+  specialEvents: SpecialEvent[];
 }
+
+export type SpecialEvent = LogItemUse | LogItemPickupFromCarepackage | LogPlayerUseFlareGun;
 
 export interface PlayerStats {
   playerName: string;

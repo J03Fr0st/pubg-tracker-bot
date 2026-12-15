@@ -27,6 +27,7 @@ const makeAnalysis = (): MatchAnalysis => ({
         reviveEvents: [],
         deathEvents: [],
         knockedDownEvents: [],
+        specialEvents: [],
         weaponStats: [],
         killChains: [
           {
@@ -67,7 +68,7 @@ describe('TelemetryRepository', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it('writes a version 2 cache envelope', async () => {
+  it('writes the current-version cache envelope', async () => {
     (mockPrisma.matchTelemetry.upsert as jest.Mock).mockResolvedValue({});
 
     await repo.saveTelemetry([{ _T: 'LogMatchStart' } as never], makeAnalysis());
@@ -97,7 +98,7 @@ describe('TelemetryRepository', () => {
       expect.objectContaining({
         update: expect.objectContaining({
           playerAnalyses: expect.objectContaining({
-            version: 2,
+            version: CURRENT_TELEMETRY_ANALYSIS_VERSION,
             players: {
               'account.player-1': expect.objectContaining({
                 matchStartTime: '2026-07-14T08:00:00.000Z',
@@ -145,6 +146,27 @@ describe('TelemetryRepository', () => {
     expect(
       result.matchAnalysis.playerAnalyses.get('account.player-1')?.killChains[0].startTime
     ).toBeInstanceOf(Date);
+  });
+
+  it('defaults specialEvents to an empty array for version 2 rows written before it existed', async () => {
+    const { specialEvents: _omitted, ...legacyPlayer } = serializedPlayers().Player1;
+    (mockPrisma.matchTelemetry.findUnique as jest.Mock).mockResolvedValue({
+      rawEvents: [{ _T: 'LogMatchStart' }],
+      playerAnalyses: {
+        version: 2,
+        matchId: 'match-1',
+        processingTimeMs: 42,
+        totalEventsProcessed: 3,
+        players: { 'account.player-1': legacyPlayer },
+      },
+    });
+
+    const result = await repo.getTelemetry('match-1');
+
+    expect(result.kind).toBe('hit');
+    if (result.kind !== 'hit') throw new Error('expected cache hit');
+    expect(result.analysisVersion).toBe(2);
+    expect(result.matchAnalysis.playerAnalyses.get('account.player-1')?.specialEvents).toEqual([]);
   });
 
   it('hydrates the legacy unversioned player map with analysisVersion 1', async () => {

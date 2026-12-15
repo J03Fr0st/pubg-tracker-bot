@@ -1,9 +1,11 @@
 import {
   DAMAGE_CAUSER_NAME,
   GAME_MODES,
+  type LogItemPickupFromCarepackage,
   type LogPlayerKillV2,
   type LogPlayerMakeGroggy,
   type LogPlayerRevive,
+  type LogPlayerUseFlareGun,
   MAP_NAMES,
 } from '@j03fr0st/pubg-ts';
 import { EmbedBuilder } from 'discord.js';
@@ -12,6 +14,7 @@ import type {
   KillChain,
   MatchAnalysis,
   PlayerAnalysis,
+  SpecialEvent,
 } from '../types/analytics-results.types';
 import type { CoachingNarration } from '../types/coaching.types';
 import type {
@@ -27,6 +30,15 @@ import type {
   LobbyDifficultyResult,
   OpponentDifficultyResult,
 } from '../utils/match-difficulty.util';
+
+/** Map side length in 1km grid squares; maps not listed are 8km. */
+const MAP_GRID_SIZE_KM: Record<string, number> = {
+  Chimera_Main: 3,
+  Heaven_Main: 1,
+  Savage_Main: 4,
+  Summerland_Main: 2,
+};
+const GRID_SQUARE_CM = 100_000;
 
 export interface MatchAssetLookup {
   getMapName?(mapCode: string): string | undefined;
@@ -64,6 +76,7 @@ export class MatchPresentationService {
             analysis,
             matchColor,
             matchId,
+            summary.mapName,
             participantStats,
             seasonStats
           )
@@ -243,6 +256,7 @@ export class MatchPresentationService {
     analysis: PlayerAnalysis,
     matchColor: number,
     matchId: string,
+    mapName: string,
     participantStats: Map<
       string,
       Pick<MatchParticipantStats, 'kills' | 'damageDealt' | 'winPlace'>
@@ -253,6 +267,7 @@ export class MatchPresentationService {
       player,
       analysis,
       matchId,
+      mapName,
       participantStats,
       seasonStats
     );
@@ -282,6 +297,7 @@ export class MatchPresentationService {
     player: MatchSummaryPlayer,
     analysis: PlayerAnalysis,
     matchId: string,
+    mapName: string,
     participantStats: Map<
       string,
       Pick<MatchParticipantStats, 'kills' | 'damageDealt' | 'winPlace'>
@@ -301,7 +317,7 @@ export class MatchPresentationService {
     const fixedDescription = [...leadingSections, ...trailingSections].join('\n\n');
     const timelineBudget = 4096 - fixedDescription.length - 2;
     const timeline = this.fitTimelineToBudget(
-      this.formatEnhancedTimeline(analysis, participantStats, seasonStats),
+      this.formatEnhancedTimeline(analysis, mapName, participantStats, seasonStats),
       timelineBudget
     );
     return [...leadingSections, timeline, ...trailingSections].filter(Boolean).join('\n\n');
@@ -382,6 +398,7 @@ export class MatchPresentationService {
 
   private formatEnhancedTimeline(
     analysis: PlayerAnalysis,
+    mapName: string,
     participantStats: Map<
       string,
       Pick<MatchParticipantStats, 'kills' | 'damageDealt' | 'winPlace'>
@@ -418,6 +435,12 @@ export class MatchPresentationService {
       })),
       ...analysis.reviveEvents.filter(hasTimestamp).map((event) => ({
         type: 'revive' as const,
+        event,
+        eventTime: event._D,
+        time: new Date(event._D),
+      })),
+      ...analysis.specialEvents.filter(hasTimestamp).map((event) => ({
+        type: 'special' as const,
         event,
         eventTime: event._D,
         time: new Date(event._D),
@@ -466,6 +489,9 @@ export class MatchPresentationService {
         const victimName = revive.victim?.name || 'Unknown Player';
         return `\`${matchTime}\` 🚑 Revived [${this.sanitizePlayerNameForDiscord(victimName)}](https://pubg.op.gg/user/${encodeURIComponent(victimName)})`;
       }
+      if (type === 'special') {
+        return `\`${matchTime}\` ${this.formatSpecialEvent(event as SpecialEvent, mapName)}`;
+      }
       const death = event as LogPlayerKillV2;
       const killerName = death.killer?.name || 'Unknown Player';
       const { weapon, distance } = this.describeDamage(
@@ -476,6 +502,36 @@ export class MatchPresentationService {
       return `\`${matchTime}\` ☠️ Killed by [${this.sanitizePlayerNameForDiscord(killerName)}](https://pubg.op.gg/user/${encodeURIComponent(killerName)})${teamTag(death.killer?.teamId)} (${weapon}, ${distance}m)${inlineStats(death.killer?.accountId)}`;
     });
     return `**TIMELINE**\n${timeline.join('\n')}`;
+  }
+
+  private formatSpecialEvent(event: SpecialEvent, mapName: string): string {
+    if (event._T === 'LogPlayerUseFlareGun') {
+      const { attacker } = event as LogPlayerUseFlareGun;
+      return `🚨 Fired flare gun${this.formatPlace(attacker, mapName)}`;
+    }
+    if (event._T === 'LogItemPickupFromCarepackage') {
+      const { character } = event as LogItemPickupFromCarepackage;
+      return `📦 Looted care package${this.formatPlace(character, mapName)}`;
+    }
+    const keyName = event.item?.itemId.includes('KeyCard') ? 'key card' : 'secret room key';
+    return `🗝️ Used ${keyName}${this.formatPlace(event.character, mapName)}`;
+  }
+
+  /** " @ Pochinki" from the telemetry zone, else the 1km map square such as " @ grid E-K". */
+  private formatPlace(
+    character: { zone?: string[]; location?: { x: number; y: number } } | undefined,
+    mapName: string
+  ): string {
+    const zone = character?.zone?.find((name) => name.length > 0);
+    if (zone) return ` @ ${zone.charAt(0).toUpperCase()}${zone.slice(1)}`;
+    const location = character?.location;
+    if (!location || !Number.isFinite(location.x) || !Number.isFinite(location.y)) return '';
+    const size = MAP_GRID_SIZE_KM[mapName] ?? 8;
+    const square = (cm: number) => Math.min(size - 1, Math.max(0, Math.floor(cm / GRID_SQUARE_CM)));
+    // In-game grid: columns are lettered from A, rows continue the alphabet after the last column.
+    const column = String.fromCharCode(65 + square(location.x));
+    const row = String.fromCharCode(65 + size + square(location.y));
+    return ` @ grid ${column}-${row}`;
   }
 
   private describeDamage(
