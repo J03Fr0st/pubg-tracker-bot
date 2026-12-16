@@ -582,19 +582,23 @@ describe('Discord match presentation gateway', () => {
     expect(message.embeds).toHaveLength(2);
     expect(message.embeds[0].data.image.url).toBe('attachment://match-map.png');
     expect(message.embeds[1].data.title).toContain('ChannelPlayer');
-    expect(message.files.map((file: { name: string }) => file.name)).toEqual([
-      'match-map.png',
+    expect(message.files.map((file: { name: string }) => file.name)).toEqual(['match-map.png']);
+    expect(JSON.stringify(message.embeds)).not.toMatch(/Coaching|LogParachuteLanding/);
+    const replayMessage = channel.send.mock.calls[1][0];
+    expect(replayMessage.embeds).toBeUndefined();
+    expect(replayMessage.files.map((file: { name: string }) => file.name)).toEqual([
       'match-replay.mp4',
     ]);
-    expect(JSON.stringify(message.embeds)).not.toMatch(/Coaching|LogParachuteLanding/);
     await bot.sendAnalyzedMatch('channel-123', match);
-    expect(channel.send.mock.calls[1][0].files).toHaveLength(1);
+    expect(channel.send).toHaveBeenCalledTimes(3);
+    expect(channel.send.mock.calls[2][0].files).toHaveLength(1);
     channel.permissionsFor.mockReturnValue({
       has: (flag: bigint) => flag !== PermissionFlagsBits.AttachFiles,
     });
     await bot.sendAnalyzedMatch('channel-123', match);
-    expect(channel.send.mock.calls[2][0].files).toBeUndefined();
-    expect(channel.send.mock.calls[2][0].embeds[0].data.image).toBeUndefined();
+    expect(channel.send).toHaveBeenCalledTimes(4);
+    expect(channel.send.mock.calls[3][0].files).toBeUndefined();
+    expect(channel.send.mock.calls[3][0].embeds[0].data.image).toBeUndefined();
     expect(video).toHaveBeenCalledTimes(2);
   });
 

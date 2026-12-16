@@ -26,7 +26,10 @@ import type { MatchProcessingService } from './match-processing.service';
 import { renderMatchReplay } from './match-replay.service';
 
 type SendableTextChannel = TextBasedChannel & {
-  send(options: { embeds: EmbedBuilder[] }): Promise<unknown>;
+  send(options: {
+    embeds?: EmbedBuilder[];
+    files?: { attachment: Buffer; name: string }[];
+  }): Promise<unknown>;
 };
 
 interface ChannelPermissionSnapshot {
@@ -134,26 +137,44 @@ export class DiscordBotService {
 
   private async matchMessage(embeds: MatchEmbed[], canAttach = true) {
     const source = embeds[0]?.mapSource;
-    if (!source || !canAttach) return { embeds };
+    if (!source || !canAttach) return { payload: { embeds } };
     const { summary, events } = source;
     const { assets } = this.deps.pubgClient;
     try {
       const map = await renderMatchMap(summary, events, assets);
-      if (!map) return { embeds };
-      const files = [{ attachment: map, name: 'match-map.png' }];
-      if (this.deps.replayEnabled) {
-        try {
-          const video = await renderMatchReplay(summary, events, assets, map);
-          if (video) files.push({ attachment: video, name: 'match-replay.mp4' });
-        } catch (err) {
-          warn(`Skipping replay for ${summary.matchId}: ${(err as Error).message}`);
-        }
-      }
+      if (!map) return { payload: { embeds } };
       const main = new EmbedBuilder(embeds[0].toJSON()).setImage('attachment://match-map.png');
-      return { embeds: [main, ...embeds.slice(1)], files };
+      return {
+        payload: {
+          embeds: [main, ...embeds.slice(1)],
+          files: [{ attachment: map, name: 'match-map.png' }],
+        },
+        replayContext: { source, map },
+      };
     } catch (err) {
       warn(`Skipping map for ${summary.matchId}: ${(err as Error).message}`);
-      return { embeds };
+      return { payload: { embeds } };
+    }
+  }
+
+  private async sendReplayAttachment(
+    replayContext: { source: NonNullable<MatchEmbed['mapSource']>; map: Buffer } | undefined,
+    send: (options: { files: { attachment: Buffer; name: string }[] }) => Promise<unknown>
+  ): Promise<void> {
+    if (!this.deps.replayEnabled || !replayContext) return;
+    const { summary, events } = replayContext.source;
+    try {
+      const video = await renderMatchReplay(
+        summary,
+        events,
+        this.deps.pubgClient.assets,
+        replayContext.map
+      );
+      if (video) {
+        await send({ files: [{ attachment: video, name: 'match-replay.mp4' }] });
+      }
+    } catch (err) {
+      warn(`Skipping replay for ${summary.matchId}: ${(err as Error).message}`);
     }
   }
 
@@ -167,13 +188,16 @@ export class DiscordBotService {
   ): Promise<void> {
     const channel = await this.fetchTextChannel(channelId);
     const startIndex = Math.max(0, options?.startBatchIndex ?? 0);
+    let pendingReplay: { source: NonNullable<MatchEmbed['mapSource']>; map: Buffer } | undefined;
 
     for (let index = startIndex; index < batches.length; index += 1) {
       try {
         const canAttach = this.getBotChannelPermissions(channel)?.has(
           PermissionFlagsBits.AttachFiles
         );
-        await channel.send(await this.matchMessage(batches[index], canAttach));
+        const { payload, replayContext } = await this.matchMessage(batches[index], canAttach);
+        if (replayContext) pendingReplay = replayContext;
+        await channel.send(payload);
       } catch (err) {
         this.throwDiscordChannelAccessError(channelId, err, channel);
       }
@@ -183,6 +207,8 @@ export class DiscordBotService {
       // resent once because Discord and PostgreSQL cannot share a transaction.
       await options?.onBatchSent?.(index + 1);
     }
+
+    await this.sendReplayAttachment(pendingReplay, (msg) => channel.send(msg));
   }
 
   public async sendAnalyzedMatch(
@@ -712,19 +738,23 @@ export class DiscordBotService {
 
       if (embeds.length > 0) {
         const batches = createEmbedBatches(embeds);
+        let pendingReplay:
+          | { source: NonNullable<MatchEmbed['mapSource']>; map: Buffer }
+          | undefined;
         for (const [index, batch] of batches.entries()) {
           if (index === 0) {
-            await interaction.editReply(
-              await this.matchMessage(
-                batch,
-                interaction.appPermissions?.has(PermissionFlagsBits.AttachFiles)
-              )
+            const { payload, replayContext } = await this.matchMessage(
+              batch,
+              interaction.appPermissions?.has(PermissionFlagsBits.AttachFiles)
             );
+            pendingReplay = replayContext;
+            await interaction.editReply(payload);
             firstBatchSent = true;
           } else {
             await interaction.followUp({ embeds: batch });
           }
         }
+        await this.sendReplayAttachment(pendingReplay, (msg) => interaction.followUp(msg));
 
         success(`Successfully processed match ${matchId} for user ${userName}`);
       } else {
