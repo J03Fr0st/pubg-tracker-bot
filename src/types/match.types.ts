@@ -1,5 +1,9 @@
+import type { TelemetryEvent } from '@j03fr0st/pubg-ts';
+import type {
+  LobbyDifficultyResult,
+  OpponentDifficultyResult,
+} from '../utils/match-difficulty.util';
 import type { MatchAnalysis } from './analytics-results.types';
-import type { LobbyDifficultyResult, OpponentDifficultyResult } from '../utils/match-difficulty.util';
 
 export interface MatchParticipantStats {
   DBNOs: number;
@@ -81,6 +85,7 @@ export interface MatchSummary {
 }
 
 export interface AnalyzedMatch {
+  rawEvents?: TelemetryEvent[];
   summary: MatchSummary;
   matchAnalysis?: MatchAnalysis;
   opponentDifficulty?: OpponentDifficultyResult;

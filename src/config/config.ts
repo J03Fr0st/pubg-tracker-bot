@@ -51,6 +51,7 @@ export interface AppConfig {
   pubg: {
     apiKey: string;
     shard: Shard;
+    replayEnabled?: boolean;
   };
 
   // Database configuration
@@ -130,6 +131,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     pubg: {
       apiKey: requireEnv(env, 'PUBG_API_KEY'),
       shard: shardValue as Shard,
+      replayEnabled: env.MATCH_REPLAY_ENABLED?.trim().toLowerCase() === 'true',
     },
     database: {
       url: requireEnv(env, 'DATABASE_URL'),

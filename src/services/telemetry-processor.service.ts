@@ -1,5 +1,5 @@
 import {
-  DAMAGE_CAUSER_NAME,
+  AssetCatalog,
   DamageInfoUtils,
   type LogPlayerKillV2,
   type LogPlayerMakeGroggy,
@@ -23,6 +23,10 @@ import { debug } from '../utils/logger';
 import { collectSpecialEvents, specialEventActor } from '../utils/special-events.util';
 
 export class TelemetryProcessorService {
+  constructor(
+    private readonly assets: Pick<AssetCatalog, 'getDamageCauserName'> = new AssetCatalog()
+  ) {}
+
   private isPlayerMatch(
     character: { accountId?: string; name?: string } | undefined | null,
     identity: TrackedPlayerIdentity
@@ -574,7 +578,7 @@ export class TelemetryProcessorService {
   /**
    * Converts internal weapon codes to human-readable weapon names.
    *
-   * Uses the DAMAGE_CAUSER_NAME dictionary from @j03fr0st/pubg-ts for accurate mappings,
+   * Uses the asset catalog from @j03fr0st/pubg-ts for accurate mappings,
    * with fallback formatting for unknown weapon codes.
    *
    * @param weaponCode - Internal weapon identifier (e.g., 'WeapAK47_C')
@@ -594,8 +598,8 @@ export class TelemetryProcessorService {
     }
 
     // Use existing pubg-ts dictionary
-    const pubgDictionaryName = DAMAGE_CAUSER_NAME?.[weaponCode];
-    if (pubgDictionaryName) {
+    const pubgDictionaryName = this.assets.getDamageCauserName(weaponCode);
+    if (pubgDictionaryName && pubgDictionaryName !== weaponCode) {
       return pubgDictionaryName;
     }
 

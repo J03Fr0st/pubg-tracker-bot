@@ -14,6 +14,28 @@ This TypeScript Discord bot tracks PUBG matches and publishes team summaries, pl
 - **Rich Embeds** - Beautiful, detailed match summaries with color-coded performance
 - **Automatic Analysis** - Seamless integration with match monitoring for instant insights
 
+## Match maps
+
+The bot uses the [pubg-ts 3.0.1](https://www.npmjs.com/package/@j03fr0st/pubg-ts/v/3.0.1) asset catalog for map dimensions and display names.
+
+Automatic summaries and `/processmatch` attach a PNG when the bot has Attach Files permission and telemetry contains usable locations. The image stays with the first embed. Unsupported maps or rendering errors leave the text summary available.
+
+The dashed arrow estimates each transport aircraft's route from the first and last usable samples. The heatmap counts the first recorded parachute landing per account before phase two, including bots when present. Yellow indicates scattered landings and red indicates clusters. The cyan dots, green diamonds and red crosses show the monitored team's drops, kills at victim locations and deaths. Gold squares mark landed care packages.
+
+Each squad member's colour in the legend matches their movement trail. Lines connect recorded positions and restart after a new parachute landing. White rings show the target safe zone for each recorded phase. Larger rings carry phase numbers and the latest ring has a thicker outline. A 1 km grid with column and row labels matches the grid references shown in the special event timeline.
+
+[Example on Erangel with simulated events](docs/match-map-example.png)
+
+The ten backgrounds in `assets/maps` are 1024-pixel JPEG conversions of the labelled low-resolution maps from [PUBG API Assets](https://github.com/pubg/api-assets/tree/32b13b51128b8d8909ae5e77f3b833e01230b24d/Assets/Maps). Run the bot from the project root so it can find them. The Docker image includes these backgrounds and the legend font.
+
+### Optional squad replay
+
+Set `MATCH_REPLAY_ENABLED=true` to attach a 49-second H.264 replay alongside the PNG. Rendering delays delivery and runs one match at a time. Busy, incomplete or unsupported matches, encoder failures, timeouts after two minutes and combined attachments over 10 MiB fall back to the PNG. Up to four players are supported.
+
+The main camera zooms in at aircraft exit and interpolates recorded positions. Red diamonds identify up to six opponents within 150 metres of a living squad member. Distances are horizontal estimates from telemetry. Gunfire arrows point from shooter to target for confirmed gun damage involving the squad. They use the shooter's colour and stay visible for 0.75 seconds of playback. Repeated hits refresh the same arrow. Misses and zero-damage events have no arrow. Contours estimate elevation from sampled player heights, including buildings. The inset shows the completed match overview with the current camera, players and zone boundaries overlaid. Erangel uses an 8192-pixel detail map. Other maps use their standard backgrounds unless a matching `assets/maps/<name>-detail.jpg` is available.
+
+Docker includes the renderer dependencies. Local runs need Python 3.11+ with Pillow, NumPy and SciPy, FFmpeg with libx264 on PATH and DejaVu Sans Bold on Linux. The bot uses temporary files for encoding and removes them after rendering.
+
 ## 🎮 Discord Commands
 
 The bot supports the following slash commands:

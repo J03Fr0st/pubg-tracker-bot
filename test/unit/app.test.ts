@@ -136,7 +136,7 @@ describe('createApplication', () => {
       seasonCacheRepository
     );
     expect(TelemetryProcessorService).toHaveBeenCalledTimes(1);
-    expect(TelemetryProcessorService).toHaveBeenCalledWith();
+    expect(TelemetryProcessorService).toHaveBeenCalledWith(pubgAssets);
     expect(MatchInterpreter).toHaveBeenCalledTimes(1);
     expect(MatchInterpreter).toHaveBeenCalledWith();
     expect(MatchAnalysisService).toHaveBeenCalledTimes(1);
