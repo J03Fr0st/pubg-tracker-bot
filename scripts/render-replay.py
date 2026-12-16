@@ -3,12 +3,19 @@
 import bisect
 import json
 import math
+import os
 import subprocess
 import sys
 from collections import defaultdict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+
+if hasattr(os, "nice"):
+    try:
+        os.nice(10)
+    except OSError:
+        pass
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -138,7 +145,7 @@ weights[ticks > end - 30] = 10
 for at, *_ in hits:
     weights = np.maximum(weights, 36 * np.exp(-(((ticks - at) / 0.8) ** 2)))
 clock = weights.cumsum()
-duration, fps = 44, 24
+duration, fps = 44, 15
 clock *= duration / clock[-1]
 
 
@@ -192,16 +199,22 @@ times = np.interp(np.arange(duration * fps) / fps, clock, ticks)
 hit_frames = [int(np.searchsorted(times, hit[0])) for hit in hits]
 contacts = [nearby(t) for t in times]
 cameras = gaussian_filter(
-    np.array([camera(t, e) for t, e in zip(times, contacts)]), (5, 0), mode="nearest"
+    np.array([camera(t, e) for t, e in zip(times, contacts)]),
+    (5 * fps / 24, 0),
+    mode="nearest",
 )
 base = Path("assets/maps") / match["name"]
 detail = base.with_name(base.name + "-detail.jpg")
-background = Image.open(
-    detail if detail.exists() else base.with_suffix(".jpg")
-).convert("RGB")
+bg_source = Image.open(detail if detail.exists() else base.with_suffix(".jpg"))
+if bg_source.width > 4096:
+    bg_source.draft("RGB", (4096, 4096))
+background = bg_source.convert("RGB")
+if background.width > 4096:
+    background = background.resize((4096, 4096), Image.Resampling.BILINEAR)
 overview = Image.open(folder / "overview.png").crop((0, 0, 1024, 1024)).convert("RGB")
 mini = overview.resize((270, 270), Image.Resampling.LANCZOS)
-small = background.resize((1024, 1024))
+small = background.resize((1024, 1024), Image.Resampling.BILINEAR)
+tint = Image.new("RGB", (900, 560), "#092436")
 
 
 # Estimate contours only near observed heights. Buildings can influence samples.
@@ -249,8 +262,10 @@ def text(draw, x, y, value, size=18, color=white, anchor="lm", stroke=0):
 
 def draw_hits(g, index, project):
     active = {}
+    hit_window = max(1, round(fps * 0.75))
+    pulse_frames = max(1, round(fps * 0.25))
     for j in range(
-        bisect.bisect_right(hit_frames, index - 18),
+        bisect.bisect_right(hit_frames, index - hit_window),
         bisect.bisect_right(hit_frames, index),
     ):
         _, src, dst, start_pos, end_pos = hits[j]
@@ -293,7 +308,7 @@ def draw_hits(g, index, project):
                 color,
                 ink,
             )
-            pulse = point(pad + (tip - pad) * min(1, (index - first) / 6))
+            pulse = point(pad + (tip - pad) * min(1, (index - first) / pulse_frames))
             g.ellipse((pulse[0] - 3, pulse[1] - 3, pulse[0] + 3, pulse[1] + 3), white)
         y0 = 22 + row * 34
         g.rounded_rectangle((510, y0 - 6, 885, y0 + 24), 6, fill=ink)
@@ -338,7 +353,7 @@ def frame(index):
     view = crop(
         background if span < width * 0.65 else small, width / 2, width / 2, width
     )
-    view = Image.blend(view, Image.new("RGB", view.size, "#092436"), 0.23)
+    view = Image.blend(view, tint, 0.23)
     layer, u, v, length = wide
     for detail_layer in (local, fine):
         if (
@@ -564,13 +579,15 @@ if __name__ == "__main__":
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        "superfast",
+        "-threads",
+        "1",
         "-crf",
-        "20",
+        "24",
         "-maxrate",
-        "1150k",
+        "950k",
         "-bufsize",
-        "2000k",
+        "1800k",
         "-pix_fmt",
         "yuv420p",
         "-movflags",
