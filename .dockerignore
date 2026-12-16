@@ -29,5 +29,6 @@ Dockerfile
 .dockerignore
 
 # Misc
+*.mp4
 *.md
 .DS_Store 

@@ -529,7 +529,7 @@ describe('MatchPresentationService special events', () => {
     const heading = '**SPECIAL EVENT TIMELINE**';
     const probeSummary = makeMatchSummary({
       matchId: 'tight-budget',
-      mapName: 'M',
+      mapName: 'm',
       gameMode: 'squad',
       players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
     });
@@ -538,7 +538,7 @@ describe('MatchPresentationService special events', () => {
     const targetBaseLength = 4096 - 2 - heading.length;
     const summary = makeMatchSummary({
       matchId: 'tight-budget',
-      mapName: 'M'.repeat(1 + (targetBaseLength - probeLength)),
+      mapName: 'm'.repeat(1 + (targetBaseLength - probeLength)),
       gameMode: 'squad',
       players: [{ name: 'Alpha', pubgId: 'account.alpha', stats: makeMatchParticipantStats() }],
     });

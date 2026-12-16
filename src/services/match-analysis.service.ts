@@ -52,7 +52,7 @@ export class MatchAnalysisService {
     }
 
     try {
-      const matchAnalysis = await this.loadOrComputeAnalysis(summary);
+      const { matchAnalysis, rawEvents } = await this.loadOrComputeAnalysis(summary);
       const { opponentDifficulty, lobbyDifficulty, seasonStats } = await this.computeDifficulty(
         summary,
         matchAnalysis
@@ -61,6 +61,7 @@ export class MatchAnalysisService {
       return {
         summary,
         matchAnalysis,
+        rawEvents,
         opponentDifficulty,
         lobbyDifficulty,
         seasonStats,
@@ -74,7 +75,9 @@ export class MatchAnalysisService {
     }
   }
 
-  private async loadOrComputeAnalysis(summary: MatchSummary): Promise<MatchAnalysis> {
+  private async loadOrComputeAnalysis(
+    summary: MatchSummary
+  ): Promise<{ matchAnalysis: MatchAnalysis; rawEvents: TelemetryEvent[] }> {
     const requestedPlayers: TrackedPlayerIdentity[] = summary.players.map((player) => ({
       name: player.name,
       accountId: player.pubgId,
@@ -108,7 +111,7 @@ export class MatchAnalysisService {
               playerCount: requestedPlayers.length,
             });
             cached.matchAnalysis.lobbySpecialEvents ??= collectSpecialEvents(cached.rawEvents);
-            return cached.matchAnalysis;
+            return { matchAnalysis: cached.matchAnalysis, rawEvents: cached.rawEvents };
           }
 
           debug('Computing missing player analyses from cached raw telemetry', {
@@ -141,7 +144,7 @@ export class MatchAnalysisService {
             ),
           };
           await this.saveTelemetrySafely(summary.matchId, cached.rawEvents, merged);
-          return merged;
+          return { matchAnalysis: merged, rawEvents: cached.rawEvents };
         }
 
         debug('Recomputing cached telemetry analysis due to version mismatch', {
@@ -157,7 +160,7 @@ export class MatchAnalysisService {
           requestedPlayers
         );
         await this.saveTelemetrySafely(summary.matchId, cached.rawEvents, upgraded);
-        return upgraded;
+        return { matchAnalysis: upgraded, rawEvents: cached.rawEvents };
       }
 
       case 'raw_only': {
@@ -173,7 +176,7 @@ export class MatchAnalysisService {
           requestedPlayers
         );
         await this.saveTelemetrySafely(summary.matchId, cached.rawEvents, matchAnalysis);
-        return matchAnalysis;
+        return { matchAnalysis: matchAnalysis, rawEvents: cached.rawEvents };
       }
 
       case 'corrupt': {
@@ -207,7 +210,7 @@ export class MatchAnalysisService {
       requestedPlayers
     );
     await this.saveTelemetrySafely(summary.matchId, rawEvents, matchAnalysis);
-    return matchAnalysis;
+    return { matchAnalysis, rawEvents };
   }
 
   private hasPlayerAnalysis(

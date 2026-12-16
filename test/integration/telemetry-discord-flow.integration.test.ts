@@ -11,6 +11,7 @@ import { MatchAnalysisService } from '../../src/services/match-analysis.service'
 import { MatchInterpreter } from '../../src/services/match-interpreter.service';
 import { MatchPresentationService } from '../../src/services/match-presentation.service';
 import { MatchProcessingService } from '../../src/services/match-processing.service';
+import * as replay from '../../src/services/match-replay.service';
 import { PlayerStatsService } from '../../src/services/player-stats.service';
 import { TelemetryProcessorService } from '../../src/services/telemetry-processor.service';
 import type { AnalyzedMatch } from '../../src/types/match.types';
@@ -63,6 +64,7 @@ function createPresentation(pubgClient?: PubgClient): MatchPresentationService {
 }
 
 function createBot(options?: {
+  replayEnabled?: boolean;
   pubgClient?: PubgClient;
   matchAnalysis?: MatchAnalysisService;
   matchPresentation?: MatchPresentationService;
@@ -83,6 +85,7 @@ function createBot(options?: {
   });
 
   return new DiscordBotService({
+    replayEnabled: options?.replayEnabled,
     client: new Client({ intents: [] }),
     rest: new REST(),
     token: 'test-token',
@@ -556,6 +559,43 @@ describe('Discord match presentation gateway', () => {
       "Embed text length 6001 exceeds Discord's 6000-character message limit"
     );
     expect(channel.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps the map and replay on the summary without adding coaching', async () => {
+    const bot = createBot({ replayEnabled: true });
+    const channel = createTextChannel();
+    jest.mocked(latestDiscordClient().channels.fetch).mockResolvedValue(channel);
+    const match = createAnalyzedMatch();
+    match.rawEvents = [
+      {
+        _T: 'LogParachuteLanding',
+        common: { isGame: 0.5 },
+        character: { accountId: 'account.channel', location: { x: 100000, y: 200000 } },
+      } as never,
+    ];
+    const video = jest
+      .spyOn(replay, 'renderMatchReplay')
+      .mockResolvedValueOnce(Buffer.from('video'))
+      .mockRejectedValueOnce(new Error('encoder unavailable'));
+    await bot.sendAnalyzedMatch('channel-123', match);
+    const message = channel.send.mock.calls[0][0];
+    expect(message.embeds).toHaveLength(2);
+    expect(message.embeds[0].data.image.url).toBe('attachment://match-map.png');
+    expect(message.embeds[1].data.title).toContain('ChannelPlayer');
+    expect(message.files.map((file: { name: string }) => file.name)).toEqual([
+      'match-map.png',
+      'match-replay.mp4',
+    ]);
+    expect(JSON.stringify(message.embeds)).not.toMatch(/Coaching|LogParachuteLanding/);
+    await bot.sendAnalyzedMatch('channel-123', match);
+    expect(channel.send.mock.calls[1][0].files).toHaveLength(1);
+    channel.permissionsFor.mockReturnValue({
+      has: (flag: bigint) => flag !== PermissionFlagsBits.AttachFiles,
+    });
+    await bot.sendAnalyzedMatch('channel-123', match);
+    expect(channel.send.mock.calls[2][0].files).toBeUndefined();
+    expect(channel.send.mock.calls[2][0].embeds[0].data.image).toBeUndefined();
+    expect(video).toHaveBeenCalledTimes(2);
   });
 
   it('sends real basic presentation output through the gateway', async () => {

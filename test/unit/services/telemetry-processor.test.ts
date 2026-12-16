@@ -6,13 +6,14 @@ import type {
   LogWeaponFireCount,
   TelemetryEvent,
 } from '@j03fr0st/pubg-ts';
+import { AssetCatalog } from '@j03fr0st/pubg-ts';
 import { TelemetryProcessorService } from '../../../src/services/telemetry-processor.service';
 
 describe('TelemetryProcessorService', () => {
   let telemetryProcessor: TelemetryProcessorService;
 
   beforeEach(() => {
-    telemetryProcessor = new TelemetryProcessorService();
+    telemetryProcessor = new TelemetryProcessorService(new AssetCatalog());
   });
 
   describe('processMatchTelemetry', () => {
@@ -104,6 +105,26 @@ describe('TelemetryProcessorService', () => {
   });
 
   describe('weapon statistics calculation', () => {
+    it('formats unknown codes when the asset catalog echoes the input', async () => {
+      const event = {
+        _T: 'LogPlayerTakeDamage',
+        _D: '2024-01-01T10:00:00.000Z',
+        attacker: { name: 'TestPlayer1' },
+        victim: { name: 'Enemy1' },
+        damageCauserName: 'WeapUnknownItem_C',
+        damage: 10,
+      } as LogPlayerTakeDamage;
+      const result = await telemetryProcessor.processMatchTelemetry(
+        [event],
+        'unknown-code',
+        new Date(event._D as string),
+        ['TestPlayer1']
+      );
+      expect(result.playerAnalyses.get('TestPlayer1')?.weaponStats[0].weaponName).toBe(
+        'Unknown Item'
+      );
+    });
+
     it('should calculate weapon stats from multiple event types', async () => {
       const killEvent = {
         _D: '2024-01-01T10:00:00.000Z',
@@ -151,7 +172,7 @@ describe('TelemetryProcessorService', () => {
       expect(playerAnalysis!.weaponStats).toHaveLength(1);
 
       const ak47Stats = playerAnalysis!.weaponStats[0];
-      expect(ak47Stats.weaponName).toBe('AKM'); // Should be readable name from DAMAGE_CAUSER_NAME
+      expect(ak47Stats.weaponName).toBe('AKM');
       expect(ak47Stats.kills).toBe(1);
       expect(ak47Stats.knockdowns).toBe(1);
       expect(ak47Stats.damageDealt).toBe(75);

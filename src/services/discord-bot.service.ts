@@ -20,8 +20,10 @@ import { createEmbedBatches } from '../utils/embed-batching.util';
 import type { HealthStatusTracker } from '../utils/health-status.util';
 import { debug, error, success, warn } from '../utils/logger';
 import { authorizeDiscordCommand } from './discord-command-authorization';
-import type { MatchPresentationService } from './match-presentation.service';
+import { renderMatchMap } from './match-map.service';
+import type { MatchEmbed, MatchPresentationService } from './match-presentation.service';
 import type { MatchProcessingService } from './match-processing.service';
+import { renderMatchReplay } from './match-replay.service';
 
 type SendableTextChannel = TextBasedChannel & {
   send(options: { embeds: EmbedBuilder[] }): Promise<unknown>;
@@ -42,6 +44,7 @@ const DISCORD_STARTUP_ATTEMPTS = 3;
 const DISCORD_RETRY_DELAY_MS = 1000;
 
 export interface DiscordBotDependencies {
+  replayEnabled?: boolean;
   client: Client;
   rest: REST;
   token: string;
@@ -129,6 +132,31 @@ export class DiscordBotService {
     );
   }
 
+  private async matchMessage(embeds: MatchEmbed[], canAttach = true) {
+    const source = embeds[0]?.mapSource;
+    if (!source || !canAttach) return { embeds };
+    const { summary, events } = source;
+    const { assets } = this.deps.pubgClient;
+    try {
+      const map = await renderMatchMap(summary, events, assets);
+      if (!map) return { embeds };
+      const files = [{ attachment: map, name: 'match-map.png' }];
+      if (this.deps.replayEnabled) {
+        try {
+          const video = await renderMatchReplay(summary, events, assets, map);
+          if (video) files.push({ attachment: video, name: 'match-replay.mp4' });
+        } catch (err) {
+          warn(`Skipping replay for ${summary.matchId}: ${(err as Error).message}`);
+        }
+      }
+      const main = new EmbedBuilder(embeds[0].toJSON()).setImage('attachment://match-map.png');
+      return { embeds: [main, ...embeds.slice(1)], files };
+    } catch (err) {
+      warn(`Skipping map for ${summary.matchId}: ${(err as Error).message}`);
+      return { embeds };
+    }
+  }
+
   public async sendEmbedBatches(
     channelId: string,
     batches: EmbedBuilder[][],
@@ -142,7 +170,10 @@ export class DiscordBotService {
 
     for (let index = startIndex; index < batches.length; index += 1) {
       try {
-        await channel.send({ embeds: batches[index] });
+        const canAttach = this.getBotChannelPermissions(channel)?.has(
+          PermissionFlagsBits.AttachFiles
+        );
+        await channel.send(await this.matchMessage(batches[index], canAttach));
       } catch (err) {
         this.throwDiscordChannelAccessError(channelId, err, channel);
       }
@@ -683,7 +714,12 @@ export class DiscordBotService {
         const batches = createEmbedBatches(embeds);
         for (const [index, batch] of batches.entries()) {
           if (index === 0) {
-            await interaction.editReply({ embeds: batch });
+            await interaction.editReply(
+              await this.matchMessage(
+                batch,
+                interaction.appPermissions?.has(PermissionFlagsBits.AttachFiles)
+              )
+            );
             firstBatchSent = true;
           } else {
             await interaction.followUp({ embeds: batch });

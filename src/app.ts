@@ -45,7 +45,7 @@ export function createApplication(config: AppConfig): Application {
     config.pubg.shard,
     seasonCacheRepository
   );
-  const telemetryProcessor = new TelemetryProcessorService();
+  const telemetryProcessor = new TelemetryProcessorService(pubgClient.assets);
   const matchInterpreter = new MatchInterpreter();
   const matchAnalysis = new MatchAnalysisService({
     pubgClient,
@@ -79,6 +79,7 @@ export function createApplication(config: AppConfig): Application {
     token: config.discord.token,
     clientId: config.discord.clientId,
     authorizedChannelId: config.discord.channelId,
+    replayEnabled: config.pubg.replayEnabled,
     authorizedGuildId: config.discord.guildId,
     adminRoleIds: config.discord.adminRoleIds,
     pubgClient,

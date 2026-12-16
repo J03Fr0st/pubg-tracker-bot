@@ -32,7 +32,7 @@ FROM node:20-slim
 WORKDIR /usr/src/app
 
 # Create a non-root user
-RUN apt-get update && apt-get install -y --no-install-recommends dumb-init openssl && \
+RUN apt-get update && apt-get install -y --no-install-recommends dumb-init openssl fonts-dejavu-core ffmpeg python3-pil python3-scipy && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -r nodejs && \
@@ -53,6 +53,8 @@ RUN npm ci --only=production --ignore-scripts
 
 # Copy built files from builder stage
 COPY --from=builder /usr/src/app/dist ./dist
+COPY assets/maps ./assets/maps
+COPY scripts/render-replay.py ./scripts/render-replay.py
 
 # Copy prisma schema, config, and migrations for migrate deploy
 COPY --from=builder /usr/src/app/prisma ./prisma

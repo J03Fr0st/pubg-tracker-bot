@@ -1,12 +1,11 @@
 import {
-  DAMAGE_CAUSER_NAME,
-  GAME_MODES,
+  AssetCatalog,
   type LogItemPickupFromCarepackage,
   type LogPlayerKillV2,
   type LogPlayerMakeGroggy,
   type LogPlayerRevive,
   type LogPlayerUseFlareGun,
-  MAP_NAMES,
+  type TelemetryEvent,
 } from '@j03fr0st/pubg-ts';
 import { EmbedBuilder } from 'discord.js';
 import type {
@@ -46,16 +45,20 @@ export interface MatchAssetLookup {
   getDamageCauserName?(weaponCode: string): string | undefined;
 }
 
-export class MatchPresentationService {
-  public constructor(private readonly assets?: MatchAssetLookup) {}
+export type MatchEmbed = EmbedBuilder & {
+  mapSource?: { summary: MatchSummary; events: TelemetryEvent[] };
+};
 
-  public createEmbeds(analyzedMatch: AnalyzedMatch): EmbedBuilder[] {
+export class MatchPresentationService {
+  public constructor(private readonly assets: MatchAssetLookup = new AssetCatalog()) {}
+
+  public createEmbeds(analyzedMatch: AnalyzedMatch): MatchEmbed[] {
     const { summary, matchAnalysis, opponentDifficulty, lobbyDifficulty, seasonStats } =
       analyzedMatch;
     const { matchId, players } = summary;
     const matchColor = MatchColorUtil.generateMatchColor(matchId);
 
-    const mainEmbed = this.createMainEmbed(
+    const mainEmbed: MatchEmbed = this.createMainEmbed(
       summary,
       matchColor,
       lobbyDifficulty,
@@ -77,6 +80,10 @@ export class MatchPresentationService {
           )
         : this.createBasicPlayerEmbed(player, matchColor, matchId);
     });
+    // EmbedBuilder.toJSON persists just the text for delivery retries.
+    if (analyzedMatch.rawEvents?.length) {
+      mainEmbed.mapSource = { summary, events: analyzedMatch.rawEvents };
+    }
     return [mainEmbed, ...playerEmbeds];
   }
 
@@ -221,13 +228,11 @@ export class MatchPresentationService {
   }
 
   private formatMapName(mapCode: string): string {
-    return MAP_NAMES?.[mapCode] || this.assets?.getMapName?.(mapCode) || mapCode;
+    return this.assets?.getMapName?.(mapCode) || mapCode;
   }
 
   private formatGameMode(gameModeCode: string): string {
-    return (
-      GAME_MODES?.[gameModeCode] || this.assets?.getGameModeName?.(gameModeCode) || gameModeCode
-    );
+    return this.assets?.getGameModeName?.(gameModeCode) || gameModeCode;
   }
 
   private createBasicPlayerEmbed(
@@ -585,8 +590,6 @@ export class MatchPresentationService {
   }
 
   private getReadableDamageCauserName(weaponCode: string): string {
-    const dictionaryName = DAMAGE_CAUSER_NAME?.[weaponCode];
-    if (dictionaryName) return dictionaryName;
     const assetName = this.assets?.getDamageCauserName?.(weaponCode);
     if (assetName && assetName !== weaponCode) return assetName;
     const commonWeapons: Record<string, string> = {

@@ -33,7 +33,7 @@ describe('configuration', () => {
         channelId: 'channel-id',
         adminRoleIds: [],
       },
-      pubg: { apiKey: 'pubg-key', shard: 'steam' },
+      pubg: { apiKey: 'pubg-key', shard: 'steam', replayEnabled: false },
       database: { url: 'postgresql://user:pass@localhost:5432/pubg' },
       monitoring: {
         checkIntervalMs: 90000,
@@ -134,7 +134,7 @@ describe('configuration', () => {
     });
     expect(config.discord.guildId).toBeUndefined();
     expect(config.discord.adminRoleIds).toEqual([]);
-    expect(config.pubg).toEqual({ apiKey: 'pubg-key', shard: 'steam' });
+    expect(config.pubg).toEqual({ apiKey: 'pubg-key', shard: 'steam', replayEnabled: false });
   });
 
   it('warns when the check interval is very low', () => {
